@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Checks and summarises ChargeAhead's per-operator price tables.
 
-Each country has one file, `<cc>.json` (`tr.json`): the operators'
-published per-kWh prices, the page each came from and when it was checked.
-The ChargeAhead backend reads these files from this repo's main branch
-every 10 minutes, so a merged change shows in the app without a release.
+Each country has one file, `<cc>.json` (`tr.json`, `bg.json`): the
+operators' published per-kWh prices, the page each came from and when it
+was checked. The ChargeAhead backend reads these files from this repo's
+main branch every 10 minutes, so a merged change shows in the app without
+a release.
 
     python3 prices.py validate [files...]   check every table (CI runs this)
     python3 prices.py summary [BASE]        what changed against BASE (default origin/main), as Markdown
     python3 prices.py due [--days N]        rows not checked for N days (default 7)
     python3 prices.py by-hand               rows whose price is only in the operator's app
+    python3 prices.py key NAME              the backend's operator key for a brand name
 
 Standard library only.
 """
@@ -17,14 +19,53 @@ Standard library only.
 import argparse
 import datetime as dt
 import json
+import math
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
-MAX_PER_KWH = 1000.0   # the backend drops anything above it as a typo
 CHECKS = ("page", "app")
+KINDS = ("list", "adhoc")
+VATS = ("stated", "assumed", "added-20")
+
+# What a kWh can cost, by currency: the backend drops a price outside as a
+# typo (16490 for 16.49, 39 for 0.39), so the table must not carry one.
+BOUNDS = {"TRY": (3.0, 40.0), "EUR": (0.10, 1.50), "GBP": (0.10, 1.50), "CHF": (0.10, 1.50)}
+ANY_BOUNDS = (0.0, 1000.0)
+
+# Turkey's rows predate these fields and its law makes one list price true;
+# every other country must say what its numbers are and show the evidence.
+GRANDFATHERED = {"TR"}
+
+# Station data in these countries may write a brand in a non-Latin script;
+# a row needs a key in it too, or the backend never matches the station.
+SCRIPTS = {"BG": ("Cyrillic", re.compile(r"[Ѐ-ӿ]")),
+           "GR": ("Greek", re.compile(r"[Ͱ-Ͽ]"))}
+
+# Not an operator's own page: compiled tables are their authors' work, and
+# a price copied from them cannot be traced to the operator.
+AGGREGATOR_HOSTS = ("plugshare.", "chargemap.", "electromaps.", "chargeprice.", "abetterrouteplanner.",
+                    "iternio.", "openchargemap.", "google.", "facebook.", "instagram.", "wikipedia.",
+                    "eleport.", "evwire.", "araclo.", "karekod.", "tamindir.")
+
+# Keys that name no operator: a generic phrase, a roaming platform or a
+# hardware maker that station data sometimes shows as the "operator".
+GENERIC_KEYS = {"evcharging", "charging", "chargingstation", "chargingstations", "electricvehiclecharging",
+                "evchargingstation", "evstation", "sarjistasyonu", "заряднастанция", "зарядна",
+                "plugsurfing", "hubject", "intercharge", "abb", "alpitronic", "kempower", "wallbox", "autel",
+                "efacec", "tritium", "etrel", "circontrol", "ocpp"}
+
+# Every field a table and a row may have. A misspelled one ("excludes",
+# "Dc") would otherwise be read as not there.
+TABLE_FIELDS = {"country", "currency", "maxAgeDays", "note", "operators"}
+ROW_FIELDS = {"name", "keys", "prefixes", "exclude", "kind", "vat", "ac", "dc", "acTiers", "dcTiers",
+              "source", "check", "checked", "changed", "quote", "note"}
+
+MIN_PREFIX = 3   # OperatorKeys.minPrefixLength in the backend
 
 
 def tables(paths=None):
@@ -32,8 +73,64 @@ def tables(paths=None):
     return [(f, json.loads(f.read_text())) for f in files]
 
 
-def price_range(v):
-    """A price or [min, max] as (min, max); None for null; raises for junk."""
+def fold(name):
+    """The backend's operatorKeyFor: trailing bracketed qualifiers dropped
+    (unless nothing would be left), lower case, accented letters folded by
+    the same table as the backend, letters of other scripts kept, everything
+    but letters and digits dropped. "Eşarj (TR)" → "esarj", "Елдрайв" →
+    "елдрайв", "Ανανεώσιμες" → "ανανεωσιμεσ"."""
+    base = name.strip()
+    key = _folded(base)
+    while True:
+        stripped = re.sub(r"\s*[\(\[][^\(\)\[\]]*[\)\]]\s*$", "", base).strip()
+        if stripped == base:
+            break
+        stripped_key = _folded(stripped)
+        if not stripped_key:
+            break
+        base, key = stripped, stripped_key
+    return key
+
+
+# backend/lib/src/core/station.dart `_folded`, code point for code point.
+# Change both together, or a key written here never matches a station.
+FOLDED = {
+    0xe0: "a", 0xe1: "a", 0xe2: "a", 0xe3: "a", 0xe4: "a", 0xe5: "a", 0xe6: "ae", 0xe7: "c",
+    0x107: "c", 0x10d: "c", 0xe8: "e", 0xe9: "e", 0xea: "e", 0xeb: "e", 0x119: "e", 0x11b: "e",
+    0xec: "i", 0xed: "i", 0xee: "i", 0xef: "i", 0x131: "i", 0xf0: "d", 0x111: "d", 0xf1: "n",
+    0x144: "n", 0x148: "n", 0xf2: "o", 0xf3: "o", 0xf4: "o", 0xf5: "o", 0xf6: "o", 0xf8: "o",
+    0x151: "o", 0xf9: "u", 0xfa: "u", 0xfb: "u", 0xfc: "u", 0x171: "u", 0x16f: "u", 0xfd: "y",
+    0xff: "y", 0xdf: "ss", 0x11f: "g", 0x142: "l", 0x159: "r", 0x15b: "s", 0x15f: "s", 0x161: "s",
+    0x163: "t", 0x165: "t",
+    # Greek accents and the final sigma.
+    0x3ac: "α", 0x3ad: "ε", 0x3ae: "η", 0x3af: "ι", 0x3cc: "ο", 0x3cd: "υ", 0x3ce: "ω",
+    0x3ca: "ι", 0x3cb: "υ", 0x390: "ι", 0x3b0: "υ", 0x3c2: "σ",
+    # Cyrillic ё as е.
+    0x451: "е",
+    0x117: "e", 0x12f: "i", 0x173: "u", 0x13e: "l", 0x13a: "l", 0x155: "r", 0x10f: "d", 0x127: "h",
+    0x121: "g", 0x10b: "c", 0x153: "oe", 0xfe: "th", 0x101: "a", 0x103: "a", 0x105: "a", 0x113: "e",
+    0x123: "g", 0x12b: "i", 0x137: "k", 0x13c: "l", 0x146: "n", 0x16b: "u", 0x219: "s", 0x21b: "t",
+    0x17a: "z", 0x17c: "z", 0x17e: "z",
+}
+
+
+def _folded(name):
+    out = []
+    # Lower-cased letter by letter, as Dart does (a final sigma folds to σ
+    # by the table either way; İ becomes i plus a combining dot, dropped).
+    for ch in (low for c in name for low in c.lower()):
+        cp = ord(ch)
+        if cp in FOLDED:
+            out.append(FOLDED[cp])
+        elif 0x30 <= cp <= 0x39 or 0x61 <= cp <= 0x7a:
+            out.append(ch)
+        elif cp > 0x7f and unicodedata.category(ch)[0] in "LN":
+            out.append(ch)   # Greek, Cyrillic: kept as they are
+    return "".join(out)
+
+
+def price_range(v, bounds=ANY_BOUNDS):
+    """A price or [min, max] as (min, max) within bounds; None for null; raises for junk."""
     if v is None:
         return None
     if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -44,9 +141,38 @@ def price_range(v):
         lo, hi = float(v[0]), float(v[1])
     else:
         raise ValueError(f"{v!r} is not a price or [min, max]")
-    if not (0 < lo <= hi < MAX_PER_KWH):
-        raise ValueError(f"{v!r} is out of range (0 < min <= max < {MAX_PER_KWH:g})")
+    if not (bounds[0] < lo <= hi <= bounds[1]):
+        raise ValueError(f"{v!r} is out of range ({bounds[0]:g} < min <= max <= {bounds[1]:g} per kWh)")
     return lo, hi
+
+
+def tiers(v, bounds):
+    """[{"minKw": 50, "maxKw": 60, "perKwh": 0.35}, …] as a list of (minKw, maxKw, lo, hi)."""
+    if v is None:
+        return []
+    if not isinstance(v, list) or not v:
+        raise ValueError("tiers must be a non-empty list")
+    out = []
+    for t in v:
+        if not isinstance(t, dict):
+            raise ValueError(f"tier {t!r} is not an object")
+        unknown = sorted(set(t) - {"minKw", "maxKw", "perKwh"})
+        if unknown:   # "minKW" would be read as no limit; the backend drops the whole list
+            raise ValueError(f"tier has an unknown {unknown[0]!r} (minKw, maxKw, perKwh)")
+        kw = []
+        for k in ("minKw", "maxKw"):
+            x = t.get(k)
+            if x is not None and not (isinstance(x, (int, float)) and not isinstance(x, bool)
+                                      and math.isfinite(x) and x >= 0):
+                raise ValueError(f"tier {k} must be a power in kW")
+            kw.append(None if x is None else float(x))
+        if kw[0] is not None and kw[1] is not None and kw[0] > kw[1]:
+            raise ValueError(f"tier {t!r} has minKw above maxKw")
+        r = price_range(t.get("perKwh"), bounds)
+        if r is None:
+            raise ValueError(f"tier {t!r} has no perKwh")
+        out.append((kw[0], kw[1], *r))
+    return out
 
 
 def day(v, what):
@@ -55,50 +181,100 @@ def day(v, what):
     return dt.date.fromisoformat(v)
 
 
-def fold(name):
-    """Close to the backend's operatorKeyFor: lower case, letters and digits
-    only, Turkish and accented letters folded."""
-    table = str.maketrans("çğıöşüâêîôûàáäéèëíìïñóòúùÿ", "cgiosuaeiouaaaeeeiiinoouuy")
-    return re.sub(r"[^a-z0-9]", "", name.lower().translate(table))
+def numbers_in(text):
+    """Every number in a quote, with a dot or a comma as the decimal mark."""
+    return {float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?", text or "")}
 
 
 def problems(path, table, today=None):
     today = today or dt.date.today()
     out = []
     where = path.name
-    if path.stem.upper() != str(table.get("country", "")).upper():
+    country = str(table.get("country", "")).upper()
+    if path.stem.upper() != country:
         out.append(f"{where}: country must be {path.stem.upper()}")
-    if not re.fullmatch(r"[A-Z]{3}", str(table.get("currency", ""))):
+    currency = str(table.get("currency", ""))
+    if not re.fullmatch(r"[A-Z]{3}", currency):
         out.append(f"{where}: currency must be ISO 4217 in capitals")
+    elif currency not in BOUNDS:
+        out.append(f"{where}: currency {currency} has no price bounds: add them here and in the backend")
+    bounds = BOUNDS.get(currency, ANY_BOUNDS)
+    for field in sorted(set(table) - TABLE_FIELDS):
+        out.append(f"{where}: unknown field {field!r}")
+    max_age = table.get("maxAgeDays")
+    if max_age is not None and not (isinstance(max_age, int) and 7 <= max_age <= 90):
+        out.append(f"{where}: maxAgeDays must be a whole number of days from 7 to 90")
+    strict = country not in GRANDFATHERED
     rows = table.get("operators")
     if not isinstance(rows, list) or not rows:
         return out + [f"{where}: no operators"]
-    seen = {}
+    seen, prefixes = {}, {}
+    script = SCRIPTS.get(country)
     for i, row in enumerate(rows, 1):
         name = row.get("name") if isinstance(row, dict) else None
         at = f"{where} row {i} ({name or '?'})"
         if not isinstance(name, str) or not name.strip():
             out.append(f"{at}: needs a name")
             continue
-        keys = row.get("keys", [])
-        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
-            out.append(f"{at}: keys must be a list of names")
-            keys = []
-        for key in {fold(name), *(fold(k) for k in keys)} - {""}:
+        for field in sorted(set(row) - ROW_FIELDS):
+            out.append(f"{at}: unknown field {field!r}")
+        keys = _names(row, "keys", at, out)
+        own = {fold(name), *(fold(k) for k in keys)} - {""}
+        for key in sorted(own):
             if key in seen and seen[key] != name:
                 out.append(f"{at}: key {key!r} is also {seen[key]}'s")
             seen[key] = name
+            if key in GENERIC_KEYS:
+                out.append(f"{at}: key {key!r} names no operator (a generic phrase, roaming platform or hardware maker)")
+        for p in {fold(k) for k in _names(row, "prefixes", at, out)} - {""}:
+            if len(p) < MIN_PREFIX:
+                out.append(f"{at}: prefix {p!r} is shorter than {MIN_PREFIX} letters")
+            if p in GENERIC_KEYS or p in ("ev", "e", "el", "elektr", "electr", "charge"):
+                out.append(f"{at}: prefix {p!r} would match half the country")
+            if prefixes.setdefault(p, name) != name:
+                out.append(f"{at}: prefix {p!r} is also {prefixes[p]}'s")
+        own_prefixes = {fold(k) for k in _names(row, "prefixes", [], [])} - {""}
+        for x in {fold(k) for k in _names(row, "exclude", at, out)} - {""}:
+            if any(k.startswith(x) for k in own):
+                out.append(f"{at}: exclude {x!r} would switch the row's own key off")
+            elif not any(x.startswith(p) for p in own_prefixes):
+                out.append(f"{at}: exclude {x!r} excludes nothing: it starts with none of the row's prefixes")
+        if script and not any(script[1].search(k) for k in own):
+            out.append(f"{at}: needs a key in {script[0]} letters too (how station data may write the brand)")
+        # Prices.
+        ac = dc = None
+        ac_tiers = dc_tiers = []
         try:
-            ac, dc = price_range(row.get("ac")), price_range(row.get("dc"))
-            if ac is None and dc is None and row.get("check") != "app":
+            ac, dc = price_range(row.get("ac"), bounds), price_range(row.get("dc"), bounds)
+            ac_tiers, dc_tiers = tiers(row.get("acTiers"), bounds), tiers(row.get("dcTiers"), bounds)
+            for label, rng, tier in (("ac", ac, ac_tiers), ("dc", dc, dc_tiers)):
+                if tier and rng != (min(t[2] for t in tier), max(t[3] for t in tier)):
+                    out.append(f"{at}: {label} must be the tiers' [min, max] (summary and the weekly diff read it)")
+                if len(tier) == 1:
+                    out.append(f"{at}: one {label} tier says nothing about other plugs: list every band, or just {label}")
+                bands = sorted(tier, key=lambda t: (t[0] if t[0] is not None else 0))
+                for a, b in zip(bands, bands[1:]):
+                    if a[1] is None or b[0] is None or a[1] >= b[0]:
+                        out.append(f"{at}: {label} tiers must not overlap and must each end before the next starts")
+                        break
+                for t in tier:
+                    if t[0] is None and t[1] is None:
+                        out.append(f"{at}: a {label} tier needs minKw or maxKw")
+                        break
+            if ac is None and dc is None and not ac_tiers and not dc_tiers and row.get("check") != "app":
                 out.append(f"{at}: no AC or DC price (set check: app if it's only in the app)")
         except ValueError as e:
             out.append(f"{at}: {e}")
         if row.get("check") not in CHECKS:
             out.append(f"{at}: check must be page or app")
+        kind = row.get("kind")
+        if kind is not None and kind not in KINDS:
+            out.append(f"{at}: kind must be list or adhoc")
         src = row.get("source")
         if not isinstance(src, str) or not src.startswith("https://"):
             out.append(f"{at}: source must be the operator's https page")
+        elif any(h in (urlsplit(src).hostname or "") for h in AGGREGATOR_HOSTS):
+            out.append(f"{at}: source must be the operator's own page, not a comparison site or news")
         try:
             checked = day(row.get("checked"), "checked")
             if checked > today:
@@ -109,7 +285,35 @@ def problems(path, table, today=None):
                     out.append(f"{at}: changed is after checked")
         except ValueError as e:
             out.append(f"{at}: {e}")
+        if strict:
+            if kind is None:
+                out.append(f"{at}: kind is required (adhoc: paying at the charger; list: a legally single list price)")
+            if row.get("vat") not in VATS:
+                out.append(f"{at}: vat must be stated, assumed or added-20")
+            if row.get("check") == "page":
+                quote = row.get("quote")
+                if not isinstance(quote, str) or not quote.strip():
+                    out.append(f"{at}: quote the page's price text verbatim (quote-or-nothing)")
+                else:
+                    found = numbers_in(quote)
+                    priced = {x for r in (ac, dc) if r for x in r} | {
+                        x for t in (*ac_tiers, *dc_tiers) for x in t[2:]}
+                    missing = sorted(x for x in priced if x not in found)
+                    if missing:
+                        out.append(f"{at}: {', '.join(f'{m:g}' for m in missing)} not in the quote")
+    for p, name in prefixes.items():
+        for key, other in seen.items():
+            if other != name and key == p:
+                out.append(f"{where}: {name}'s prefix {p!r} is {other}'s key")
     return out
+
+
+def _names(row, field, at, out):
+    v = row.get(field, [])
+    if not isinstance(v, list) or not all(isinstance(k, str) for k in v):
+        out.append(f"{at}: {field} must be a list of names")
+        return []
+    return v
 
 
 def show(v):
@@ -121,7 +325,8 @@ def show(v):
 
 
 def summary(base="origin/main", paths=None):
-    """What changed in the tables against `base`, as Markdown lines."""
+    """What changed in the tables against `base`, as Markdown lines. A move
+    of more than 30% is marked: Sami opens the source page before merging."""
     lines = []
     for path, now in tables(paths):
         try:
@@ -137,12 +342,16 @@ def summary(base="origin/main", paths=None):
         for name, r in after.items():
             b = before.get(name)
             if b is None:
-                lines.append(f"- {cc} **{name}** added: AC {show(r.get('ac'))}, DC {show(r.get('dc'))} {cur}/kWh ({r.get('source')})")
+                lines.append(f"- {cc} **{name}** added: AC {show(r.get('ac'))}, DC {show(r.get('dc'))} {cur}/kWh ({r.get('source')}) ⚠ needs eyes")
                 continue
-            moves = [f"{k.upper()} {show(b.get(k))} → {show(r.get(k))}"
-                     for k in ("ac", "dc") if show(b.get(k)) != show(r.get(k))]
+            moves, flag = [], ""
+            for k in ("ac", "dc"):
+                if show(b.get(k)) != show(r.get(k)):
+                    moves.append(f"{k.upper()} {show(b.get(k))} → {show(r.get(k))}")
+                    if _jump(b.get(k), r.get(k)) > 0.3:
+                        flag = " ⚠ needs eyes"
             if moves:
-                lines.append(f"- {cc} **{name}**: {', '.join(moves)} {cur}/kWh ({r.get('source')})")
+                lines.append(f"- {cc} **{name}**: {', '.join(moves)} {cur}/kWh ({r.get('source')}){flag}")
             elif r.get("checked") != b.get("checked"):
                 rechecked.append(name)
         for name in before.keys() - after.keys():
@@ -150,6 +359,16 @@ def summary(base="origin/main", paths=None):
         if rechecked:
             lines.append(f"- {cc} unchanged, checked again: {', '.join(sorted(rechecked))}")
     return lines
+
+
+def _jump(old, new):
+    try:
+        a, b = price_range(old), price_range(new)
+    except ValueError:
+        return 0.0
+    if not a or not b:
+        return 1.0
+    return max(abs(b[0] - a[0]) / a[0], abs(b[1] - a[1]) / a[1])
 
 
 def due(days, paths=None, today=None):
@@ -173,6 +392,8 @@ def main(argv=None):
     d = sub.add_parser("due")
     d.add_argument("--days", type=int, default=7)
     sub.add_parser("by-hand")
+    k = sub.add_parser("key")
+    k.add_argument("name")
     args = p.parse_args(argv)
     if args.cmd == "validate":
         errors = [e for path, t in tables(args.files) for e in problems(path, t)]
@@ -185,6 +406,8 @@ def main(argv=None):
         print("\n".join(summary(args.base)) or "No changes.")
     elif args.cmd == "due":
         print("\n".join(due(args.days)) or "Nothing due.")
+    elif args.cmd == "key":
+        print(fold(args.name))
     else:
         for path, t in tables():
             for r in t.get("operators", []):
