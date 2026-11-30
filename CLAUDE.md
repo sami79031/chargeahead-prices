@@ -24,7 +24,12 @@ Everything here is public: put nothing in this repo you wouldn't publish.
   after the table's `maxAgeDays` (60 without one; Bulgaria 45).
 - `kind`: `list` for a legally single list price (Turkey), `adhoc` for the
   operator's price for paying at the charger without an account (AFIR
-  art. 5). The app words the two differently; required outside Turkey.
+  art. 5), `registered` for what a customer registered in the operator's
+  app pays without a subscription. The app words each differently;
+  required outside Turkey. `adhoc` only where the operator says in words
+  that the price is paid at the charger without an account. When it says
+  nothing, or ties the price to its app's customers, it is `registered`,
+  which the backend sends only to apps that know it.
 - `prefixes`: keys that may also match a *longer* station brand ("OMV"
   for "OMV eMotion"). Without one, a key matches whole only. `exclude`:
   brands a prefix must never price ("Tesla Destination"). The backend
@@ -58,20 +63,34 @@ Everything here is public: put nothing in this repo you wouldn't publish.
 - Slack: only **#charger-prices**, through the Slack connector; no DMs, no
   reactions.
 - The weekly check is the `prices-check` skill.
+- `unchecked.yml` fails daily once a shown price is 8 days unchecked. Check
+  or withdraw the row; never move `checked` just to quiet it.
 
 ## Bulgaria
 
 No one-price law: operators price their app, memberships and paying at
 the charger differently, DC often by power band, and some add session or
-idle fees. Only the **pay-at-the-charger per-kWh price from the
-operator's own page** goes in `bg.json`, as `kind: adhoc`, in EUR (the lev
-ended 1 Jan 2026; convert a page still in BGN at 1.95583 and say so in
-`note`). Operators that publish no such price (Fines Charging, Tesla,
-Lidl, Kaufland, EVN2GO, Wink as of 2026-11-29) get **no row**: a missing
-price beats a wrong one. Keep them in README's "Not priced" list with the
+idle fees. Only a **per-kWh price from the operator's own page that holds
+for its whole network** goes in `bg.json`, in EUR (the lev ended 1 Jan
+2026; convert a page still in BGN at 1.95583 and say so in `note`), as
+`kind: registered` unless the operator says it is paid at the charger
+without an account. Operators that publish no such price (Fines Charging, Tesla,
+Lidl, Kaufland, EVN2GO, Wink as of 2026-11-29), or that price per station
+(OMV eMotion) or by time of day (Electrocharge), get **no row**: a missing
+price beats a wrong one. Read the whole page, not its first price: OMV's
+list has four prices. Eldrive's terms allow
+other prices per station, and in summer 2025 it used them on two
+motorways: read its news page (https://www.eldrive.eu/bg-bg/news) too at
+every check, and remove the row while such a campaign runs. Keep them in README's "Not priced" list with the
 reason, so the weekly check does not propose them again. A `changed` of
 more than 30% is marked "needs eyes" by `summary`: open the page yourself
 before merging.
+
+**To withdraw a price**, remove its row; for a whole country outside
+Turkey, leave `"operators": []` (it passes the checks). The backend stops sending the price
+within 10 minutes of the merge. A phone that already has it shows an app
+price (`registered`) for up to 24 hours, other kinds as long as it keeps
+the search (30 days).
 
 ## Turkey
 

@@ -1,0 +1,24 @@
+{
+  "country": "BG",
+  "currency": "EUR",
+  "maxAgeDays": 45,
+  "note": "Per kWh, VAT included, as the operator publishes it on its own page. Bulgaria has no one-price law: an operator that prices per station, by time of day, by minute or only in its app has no row (see README).",
+  "operators": [
+    {
+      "name": "Eldrive",
+      "keys": [
+        "Елдрайв"
+      ],
+      "kind": "registered",
+      "vat": "stated",
+      "ac": 0.45,
+      "dc": 0.5,
+      "source": "https://www.eldrive.eu/bg-bg/pricing",
+      "quote": "AC зарядни станции 7-22 kW €0.45 / kWh €0.10 / мин такса за престой след 15 мин гратисен период *Цената включва ДДС. DC зарядни станции 24-500 kW €0.50 / kWh €0.10 / мин такса за престой след 15 мин гратисен период *Цената включва ДДС.",
+      "check": "page",
+      "checked": "2026-11-30",
+      "changed": null,
+      "note": "For customers registered in the Eldrive app, without a subscription (terms art. 1, 14, 20, amended 2026-09-08); Eldrive SMART and PRO cost less. The page gives one AC and one DC price for the network. The terms allow a price to differ per station (art. 15(1)), per customer and station type (art. 20(2)), per car model and charging time (art. 20(3)), and Eldrive has done so: from 2025-06-02 to 2025-08-31 it charged less at named stations on the Trakia and Struma motorways. No such campaign was on its news page on 2026-11-30: read that page too at each check, and remove the row while one runs. A card terminal, at some stations only, shows that station's own price and a minimum charge (art. 28), so this is not worded as paying at the charger. Not in the price: an idle fee of €0.10/min from 15 minutes after charging ends, at some stations."
+    }
+  ]
+}

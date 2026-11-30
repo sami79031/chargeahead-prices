@@ -8,12 +8,19 @@ charging stops.
 | File | Country | Currency | What the numbers are |
 |---|---|---|---|
 | [`tr.json`](tr.json) | Türkiye | TRY | List price (one AC and one DC price per operator by law) |
-| `bg.json` (coming) | Bulgaria | EUR | Pay-at-the-charger price, as the operator publishes it |
+| [`bg.json`](bg.json) | Bulgaria | EUR | App price without a subscription, as the operator publishes it; a card terminal may charge another price |
 
-Not priced on purpose, because the operator publishes no pay-at-the-charger
-price on a page of its own (checked 2026-11-29): Bulgaria — Fines Charging,
-Tesla, Lidl, Kaufland, EVN2GO, Wink, Kia Hypercharge, Electrip. A number
-for them would be a guess.
+Not priced on purpose, because a number for the whole network would be a
+guess. Bulgaria:
+
+- **OMV eMotion** prices per station: its own list (checked 2026-11-30)
+  has 0.35 or 0.37 € at 50 kW and 0.39 or 0.41 € from 120 kW.
+- **Electrocharge** publishes 0.35 € AC and 0.39 € DC, but says on the same
+  site that prices can vary by time of day and that there may be a minimum
+  charge (checked 2026-11-30). No station of it was in the data either.
+- **Fines Charging, Tesla, Lidl, Kaufland, EVN2GO, Wink, Kia Hypercharge,
+  Electrip** publish no pay-at-the-charger price on a page of their own
+  (checked 2026-11-29).
 
 Prices are list prices: operators may charge less at some places or times,
 and app or membership prices can differ. They are checked weekly and every
