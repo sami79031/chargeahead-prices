@@ -31,7 +31,8 @@ Everything here is public: put nothing in this repo you wouldn't publish.
   picks the most specific row, so row order never decides a price.
 - `acTiers`, `dcTiers`: `[{"minKw": 50, "maxKw": 60, "perKwh": 0.35}, …]`
   where the operator prices by power band; `ac`/`dc` is then the tiers'
-  `[min, max]` or left out.
+  `[min, max]`. List every band: one tier alone is refused, and the backend
+  shows no price for a current with a tier it can't trust.
 - `quote`: the page's price text, verbatim, in its language (required for
   `check: page` outside Turkey). Every number in `ac`, `dc` and the tiers
   must appear in it: quote-or-nothing, so a price is never typed from

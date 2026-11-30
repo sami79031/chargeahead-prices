@@ -91,7 +91,8 @@
       ],
       "prefixes": [
         "Petrol Ofisi",
-        "e-POwer"
+        "e-POwer",
+        "PO e-POwer"
       ],
       "ac": 8.99,
       "dc": 11.99,

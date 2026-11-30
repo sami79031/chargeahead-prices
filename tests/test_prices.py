@@ -143,6 +143,14 @@ class BulgariaTest(unittest.TestCase):
             {"minKw": 50, "maxKw": 150, "perKwh": 0.35}, {"minKw": 120, "maxKw": 300, "perKwh": 0.39}]}])))
         self.assertIn("needs minKw or maxKw", " ".join(self.check([{**omv, "dcTiers": [
             {"perKwh": 0.35}, {"minKw": 120, "maxKw": 300, "perKwh": 0.39}]}])))
+        self.assertIn("must not overlap", " ".join(self.check([{**omv, "dcTiers": [
+            {"minKw": 50, "maxKw": 120, "perKwh": 0.35}, {"minKw": 120, "maxKw": 300, "perKwh": 0.39}]}])))
+        self.assertIn("says nothing about other plugs", " ".join(self.check([{**omv, "dc": 0.35, "dcTiers": tiers[:1]}])))
+        for bad in (float("inf"), float("nan"), -1):
+            self.assertIn("must be a power in kW", " ".join(self.check([{**omv, "dcTiers": [
+                tiers[0], {"minKw": 120, "maxKw": bad, "perKwh": 0.39}]}])))
+        self.assertIn("unknown 'minKW'", " ".join(self.check([{**omv, "dcTiers": [
+            {"minKW": 50, "maxKw": 60, "perKwh": 0.35}, {"minKw": 120, "maxKw": 300, "perKwh": 0.39}]}])))
 
     def test_excludes(self):
         tesla = bg_row(name="Tesla Supercharger", keys=["Tesla", "Тесла"], prefixes=["Tesla Supercharger"],
@@ -161,6 +169,41 @@ class BulgariaTest(unittest.TestCase):
         self.assertEqual(self.check(two), [], "the most specific key wins in the backend")
         clash = [bg_row(prefixes=["Fines"]), bg_row(name="Fines", keys=["Файнс"], quote="0,45 0,50")]
         self.assertIn("prefix 'fines' is Fines's key", " ".join(self.check(clash)))
+
+
+class FieldsTest(unittest.TestCase):
+    def check(self, rows, **table):
+        t = {"country": "TR", "currency": "TRY", "operators": rows, **table}
+        return " ".join(prices.problems(Path("tr.json"), t, TODAY))
+
+    def test_misspelled_fields(self):
+        for field in ("excludes", "Dc", "dcTier"):
+            self.assertIn(f"unknown field {field!r}", self.check([row(**{field: []})]))
+        self.assertIn("unknown field 'maxAge'", self.check([row()], maxAge=45))
+
+    def test_a_currency_needs_bounds(self):
+        self.assertIn("TRL has no price bounds", self.check([row()], currency="TRL"))
+
+    def test_a_prefix_is_one_rows(self):
+        rows = [row(prefixes=["Zor"]), row(name="Other", keys=[], prefixes=["Zor"])]
+        self.assertIn("prefix 'zor' is also ZES's", self.check(rows))
+
+
+class TurkeyTest(unittest.TestCase):
+    """The backend used to price any name longer than a key of four or more
+    letters; now only a listed prefix does that. Every such key of the rows
+    priced back then must therefore start with a prefix, or their stations
+    lose their price. Rows added later choose their own prefixes."""
+
+    def test_every_key_is_reached_by_a_prefix(self):
+        table = json.loads((prices.ROOT / "tr.json").read_text())
+        before = {"ZES", "Trugo", "Beefull", "Otopriz", "Petrol Ofisi e-POwer", "Aksa Şarj", "WAT Mobilite"}
+        priced = [r for r in table["operators"]
+                  if r["name"] in before and (r.get("ac") is not None or r.get("dc") is not None)]
+        missing = [f"{r['name']}: {k}" for r in priced
+                   for k in sorted({prices.fold(n) for n in (r["name"], *r["keys"])})
+                   if len(k) >= 4 and not any(k.startswith(prices.fold(p)) for p in r.get("prefixes", []))]
+        self.assertEqual(missing, [])
 
 
 class JumpTest(unittest.TestCase):

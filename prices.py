@@ -19,6 +19,7 @@ Standard library only.
 import argparse
 import datetime as dt
 import json
+import math
 import re
 import subprocess
 import sys
@@ -57,6 +58,12 @@ GENERIC_KEYS = {"evcharging", "charging", "chargingstation", "chargingstations",
                 "evchargingstation", "evstation", "sarjistasyonu", "заряднастанция", "зарядна",
                 "plugsurfing", "hubject", "intercharge", "abb", "alpitronic", "kempower", "wallbox", "autel",
                 "efacec", "tritium", "etrel", "circontrol", "ocpp"}
+
+# Every field a table and a row may have. A misspelled one ("excludes",
+# "Dc") would otherwise be read as not there.
+TABLE_FIELDS = {"country", "currency", "maxAgeDays", "note", "operators"}
+ROW_FIELDS = {"name", "keys", "prefixes", "exclude", "kind", "vat", "ac", "dc", "acTiers", "dcTiers",
+              "source", "check", "checked", "changed", "quote", "note"}
 
 MIN_PREFIX = 3   # OperatorKeys.minPrefixLength in the backend
 
@@ -149,10 +156,14 @@ def tiers(v, bounds):
     for t in v:
         if not isinstance(t, dict):
             raise ValueError(f"tier {t!r} is not an object")
+        unknown = sorted(set(t) - {"minKw", "maxKw", "perKwh"})
+        if unknown:   # "minKW" would be read as no limit; the backend drops the whole list
+            raise ValueError(f"tier has an unknown {unknown[0]!r} (minKw, maxKw, perKwh)")
         kw = []
         for k in ("minKw", "maxKw"):
             x = t.get(k)
-            if x is not None and not (isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0):
+            if x is not None and not (isinstance(x, (int, float)) and not isinstance(x, bool)
+                                      and math.isfinite(x) and x >= 0):
                 raise ValueError(f"tier {k} must be a power in kW")
             kw.append(None if x is None else float(x))
         if kw[0] is not None and kw[1] is not None and kw[0] > kw[1]:
@@ -185,7 +196,11 @@ def problems(path, table, today=None):
     currency = str(table.get("currency", ""))
     if not re.fullmatch(r"[A-Z]{3}", currency):
         out.append(f"{where}: currency must be ISO 4217 in capitals")
+    elif currency not in BOUNDS:
+        out.append(f"{where}: currency {currency} has no price bounds: add them here and in the backend")
     bounds = BOUNDS.get(currency, ANY_BOUNDS)
+    for field in sorted(set(table) - TABLE_FIELDS):
+        out.append(f"{where}: unknown field {field!r}")
     max_age = table.get("maxAgeDays")
     if max_age is not None and not (isinstance(max_age, int) and 7 <= max_age <= 90):
         out.append(f"{where}: maxAgeDays must be a whole number of days from 7 to 90")
@@ -201,6 +216,8 @@ def problems(path, table, today=None):
         if not isinstance(name, str) or not name.strip():
             out.append(f"{at}: needs a name")
             continue
+        for field in sorted(set(row) - ROW_FIELDS):
+            out.append(f"{at}: unknown field {field!r}")
         keys = _names(row, "keys", at, out)
         own = {fold(name), *(fold(k) for k in keys)} - {""}
         for key in sorted(own):
@@ -214,7 +231,8 @@ def problems(path, table, today=None):
                 out.append(f"{at}: prefix {p!r} is shorter than {MIN_PREFIX} letters")
             if p in GENERIC_KEYS or p in ("ev", "e", "el", "elektr", "electr", "charge"):
                 out.append(f"{at}: prefix {p!r} would match half the country")
-            prefixes[p] = name
+            if prefixes.setdefault(p, name) != name:
+                out.append(f"{at}: prefix {p!r} is also {prefixes[p]}'s")
         own_prefixes = {fold(k) for k in _names(row, "prefixes", [], [])} - {""}
         for x in {fold(k) for k in _names(row, "exclude", at, out)} - {""}:
             if any(k.startswith(x) for k in own):
@@ -232,6 +250,8 @@ def problems(path, table, today=None):
             for label, rng, tier in (("ac", ac, ac_tiers), ("dc", dc, dc_tiers)):
                 if tier and rng != (min(t[2] for t in tier), max(t[3] for t in tier)):
                     out.append(f"{at}: {label} must be the tiers' [min, max] (summary and the weekly diff read it)")
+                if len(tier) == 1:
+                    out.append(f"{at}: one {label} tier says nothing about other plugs: list every band, or just {label}")
                 bands = sorted(tier, key=lambda t: (t[0] if t[0] is not None else 0))
                 for a, b in zip(bands, bands[1:]):
                     if a[1] is None or b[0] is None or a[1] >= b[0]:
