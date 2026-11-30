@@ -9,6 +9,10 @@
         "Zorlu Energy Solutions",
         "Zorlu Enerji"
       ],
+      "prefixes": [
+        "Zorlu Enerji",
+        "Zorlu Energy"
+      ],
       "ac": 10.99,
       "dc": [
         12.99,
@@ -23,6 +27,10 @@
     {
       "name": "Trugo",
       "keys": [
+        "Togg Trugo"
+      ],
+      "prefixes": [
+        "Trugo",
         "Togg Trugo"
       ],
       "ac": 9.95,
@@ -41,6 +49,9 @@
       "keys": [
         "Beefull Şarj"
       ],
+      "prefixes": [
+        "Beefull"
+      ],
       "ac": 9.9,
       "dc": 13.99,
       "source": "https://beefull.com/tarifeler/elektrikli-arac-tarifesi/",
@@ -53,6 +64,9 @@
       "name": "Otopriz",
       "keys": [
         "Otopriz Şarj"
+      ],
+      "prefixes": [
+        "Otopriz"
       ],
       "ac": [
         7.92,
@@ -75,6 +89,10 @@
         "Petrol Ofisi",
         "PO e-POwer"
       ],
+      "prefixes": [
+        "Petrol Ofisi",
+        "e-POwer"
+      ],
       "ac": 8.99,
       "dc": 11.99,
       "source": "https://www.petrolofisi.com.tr/urun-ve-hizmetler/e-power",
@@ -86,6 +104,11 @@
     {
       "name": "Aksa Şarj",
       "keys": [
+        "Aksa Sarj",
+        "Aksa Enerji"
+      ],
+      "prefixes": [
+        "Aksa Şarj",
         "Aksa Sarj",
         "Aksa Enerji"
       ],
@@ -108,6 +131,10 @@
       "keys": [
         "Arçelik WAT",
         "WAT"
+      ],
+      "prefixes": [
+        "WAT Mobilite",
+        "Arçelik WAT"
       ],
       "ac": [
         9.99,

@@ -5,9 +5,15 @@ publishes them on its own website or app, with the day they were last
 checked. The [ChargeAhead](https://github.com/sami79031) app shows them on
 charging stops.
 
-| File | Country | Currency |
-|---|---|---|
-| [`tr.json`](tr.json) | Türkiye | TRY |
+| File | Country | Currency | What the numbers are |
+|---|---|---|---|
+| [`tr.json`](tr.json) | Türkiye | TRY | List price (one AC and one DC price per operator by law) |
+| `bg.json` (coming) | Bulgaria | EUR | Pay-at-the-charger price, as the operator publishes it |
+
+Not priced on purpose, because the operator publishes no pay-at-the-charger
+price on a page of its own (checked 2026-11-29): Bulgaria — Fines Charging,
+Tesla, Lidl, Kaufland, EVN2GO, Wink, Kia Hypercharge, Electrip. A number
+for them would be a guess.
 
 Prices are list prices: operators may charge less at some places or times,
 and app or membership prices can differ. They are checked weekly and every

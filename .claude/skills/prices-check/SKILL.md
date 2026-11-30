@@ -25,11 +25,17 @@ For each row in each `<cc>.json`:
 - **`check: page`**: fetch `source` (WebFetch). Read the per-kWh price, VAT
   included (KDV dahil), for AC and for DC. A range (discounts by place or
   time) is `[min, max]`.
-  - Same as the row: set `checked` to today.
-  - Different: set the new `ac`/`dc`, `changed` and `checked` to today, and
-    quote the page's text in the pull request.
+  - Same as the row: set `checked` to today (and refresh `quote` if the
+    page's wording changed).
+  - Different: set the new `ac`/`dc` (and tiers), `changed` and `checked`
+    to today, and copy the page's price text verbatim into `quote`
+    (outside Turkey `validate` refuses a number that is not in the quote).
+    Never write a number you did not read on the page: quote or nothing.
   - Page unreadable, or the numbers unclear (members only, excl. VAT, a
     campaign): leave the row as it is and list it under "Check by hand".
+  - Outside Turkey, record only the price for paying at the charger
+    without an account (`kind: adhoc`); app and membership prices go in
+    `note`. A per-minute-only or app-only operator gets no row.
 - **`check: app`**: the price is only in the operator's app. Leave the row
   and list it under "Check by hand" with its `source`.
 
@@ -38,9 +44,15 @@ karekod.org, tamindir, newspapers) may only tell you to look again at an
 operator's own page: never copy a price from them.
 
 New operator found on an operator's own site or in drivers' reports? Add a
-row with `check: page` or `app`, its `source`, and its brand's other
-spellings in `keys` (how station data writes the brand: "Zorlu Energy
-Solutions" for ZES).
+row with `check: page` or `app`, its `source`, `kind`, `vat`, `quote`, and
+its brand's other spellings in `keys` (how station data writes the brand:
+"Zorlu Energy Solutions" for ZES; in Bulgaria the Cyrillic spelling too).
+Skip operators in README's "Not priced on purpose" list unless they now
+publish a pay-at-the-charger price on their own page.
+
+A change `summary` marks "⚠ needs eyes" (over 30%, or a new row) goes in
+the pull request under its own heading with the page text, so Sami opens
+the page before merging.
 
 ## 3. Validate and summarise
 

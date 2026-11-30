@@ -57,8 +57,117 @@ class ValidateTest(unittest.TestCase):
 
 class FoldTest(unittest.TestCase):
     def test_folds_like_the_backend(self):
-        self.assertEqual(prices.fold("Eşarj (TR)"), "esarjtr")
+        # The backend's operatorKeyFor: qualifiers dropped, accents folded,
+        # other scripts kept.
+        self.assertEqual(prices.fold("Eşarj (TR)"), "esarj")
+        self.assertEqual(prices.fold("ZES (Zorlu Enerji)"), "zes")
+        self.assertEqual(prices.fold("ΔΕΗ (Blue)"), "δεη")
         self.assertEqual(prices.fold("Şarj Ağı İşletmecisi"), "sarjagiisletmecisi")
+        self.assertEqual(prices.fold("Елдрайв"), "елдрайв")
+        self.assertEqual(prices.fold("Straßen-Lader"), "strassenlader")
+        self.assertEqual(prices.fold("OMV eMotion"), "omvemotion")
+
+    def test_parity_with_the_backend_table(self):
+        # Outputs of the backend's operatorKeyFor for the same names.
+        cases = {
+            "Ανανεώσιμες Πηγές": "ανανεωσιμεσπηγεσ",
+            "ΟΔΟΣ Χάρτης": "οδοσχαρτησ",
+            "Ёлка Заряд": "елказаряд",
+            "Eŭropa Ŝarĝo": "eŭropaŝarĝo",
+            "Ĳsselstein": "ĳsselstein",
+            "E²": "e²",
+            "ﬁne": "ﬁne",
+            "Ħal Luqa": "halluqa",
+            "Ǎo": "ǎo",
+            "ｅＶ": "ｅｖ",
+            "Petrol Ofisi A.Ş.": "petrolofisias",
+            "Şarj Ağı İşletmecisi": "sarjagiisletmecisi",
+            "İstanbul Şarj": "istanbulsarj",
+            "ǅemal": "ǆemal",
+        }
+        for name, key in cases.items():
+            self.assertEqual(prices.fold(name), key, name)
+
+
+def bg_row(**kw):
+    base = {"name": "Eldrive", "keys": ["Елдрайв"], "kind": "adhoc", "ac": 0.45, "dc": 0.50,
+            "quote": "AC 7–22 kW: 0,45 €/kWh; DC 24–500 kW: 0,50 €/kWh, с ДДС", "vat": "stated",
+            "source": "https://eldrive.eu/bg-en/pricing", "check": "page",
+            "checked": "2026-11-29", "changed": None}
+    return {**base, **kw}
+
+
+class BulgariaTest(unittest.TestCase):
+    """Countries without a one-price law must show their evidence."""
+
+    def check(self, rows, **table):
+        t = {"country": "BG", "currency": "EUR", "operators": rows, **table}
+        return prices.problems(Path("bg.json"), t, dt.date(2026, 11, 29))
+
+    def test_a_good_row_passes(self):
+        self.assertEqual(self.check([bg_row()], maxAgeDays=45), [])
+
+    def test_evidence_is_required(self):
+        cases = {
+            "kind is required": bg_row(kind=None),
+            "kind must be": bg_row(kind="app"),
+            "vat must be": bg_row(vat=None),
+            "quote the page": bg_row(quote=""),
+            "0.5 not in the quote": bg_row(quote="AC 0,45 €/kWh"),
+            "Cyrillic letters": bg_row(keys=[]),
+            "not a comparison site": bg_row(source="https://www.plugshare.com/x"),
+            "names no operator": bg_row(keys=["Елдрайв", "EV Charging"]),
+            "maxAgeDays": bg_row(),
+        }
+        for problem, r in cases.items():
+            table = {"maxAgeDays": 3} if problem == "maxAgeDays" else {}
+            self.assertIn(problem, " ".join(self.check([r], **table)), problem)
+
+    def test_a_quote_may_use_a_dot_or_a_comma(self):
+        self.assertEqual(self.check([bg_row(quote="0.45 and 0.50 EUR per kWh")]), [])
+
+    def test_prices_are_bounded_by_currency(self):
+        self.assertIn("out of range", " ".join(self.check([bg_row(dc=39, quote="39 0,45")])))
+        self.assertEqual(self.check([bg_row(dc=1.5, quote="0,45 1,50")]), [])
+
+    def test_tiers(self):
+        tiers = [{"minKw": 50, "maxKw": 60, "perKwh": 0.35}, {"minKw": 120, "maxKw": 300, "perKwh": 0.39}]
+        omv = bg_row(name="OMV eMotion", keys=["ОМВ"], prefixes=["OMV"], ac=None, dc=[0.35, 0.39],
+                     dcTiers=tiers, quote="50–60 kW: 0,35 €/kWh; 120–300 kW: 0,39 €/kWh")
+        self.assertEqual(self.check([omv]), [])
+        self.assertIn("tiers' [min, max]", " ".join(self.check([{**omv, "dc": 0.39}])))
+        self.assertIn("minKw above maxKw", " ".join(self.check([{**omv, "dcTiers": [
+            {"minKw": 60, "maxKw": 50, "perKwh": 0.35}]}])))
+        self.assertIn("tiers' [min, max]", " ".join(self.check([{**omv, "dc": None}])))
+        self.assertIn("must not overlap", " ".join(self.check([{**omv, "dcTiers": [
+            {"minKw": 50, "maxKw": 150, "perKwh": 0.35}, {"minKw": 120, "maxKw": 300, "perKwh": 0.39}]}])))
+        self.assertIn("needs minKw or maxKw", " ".join(self.check([{**omv, "dcTiers": [
+            {"perKwh": 0.35}, {"minKw": 120, "maxKw": 300, "perKwh": 0.39}]}])))
+
+    def test_excludes(self):
+        tesla = bg_row(name="Tesla Supercharger", keys=["Tesla", "Тесла"], prefixes=["Tesla Supercharger"],
+                       exclude=["Tesla Destination"], quote="0,45 0,50")
+        self.assertIn("excludes nothing", " ".join(self.check([tesla])))
+        tesla["prefixes"] = ["Tesla"]
+        self.assertEqual(self.check([tesla]), [])
+        self.assertIn("switch the row's own key off",
+                      " ".join(self.check([{**tesla, "exclude": ["Tesla"]}])))
+
+    def test_prefixes(self):
+        self.assertIn("shorter than 3", " ".join(self.check([bg_row(prefixes=["el"])])))
+        self.assertIn("half the country", " ".join(self.check([bg_row(prefixes=["EV"])])))
+        two = [bg_row(prefixes=["Eldrive"]),
+               bg_row(name="Eldrive Partner", keys=["Елдрайв Партнер"], quote="0,45 0,50")]
+        self.assertEqual(self.check(two), [], "the most specific key wins in the backend")
+        clash = [bg_row(prefixes=["Fines"]), bg_row(name="Fines", keys=["Файнс"], quote="0,45 0,50")]
+        self.assertIn("prefix 'fines' is Fines's key", " ".join(self.check(clash)))
+
+
+class JumpTest(unittest.TestCase):
+    def test_a_move_of_over_30_percent_needs_eyes(self):
+        self.assertGreater(prices._jump(10.0, 13.5), 0.3)
+        self.assertLess(prices._jump([12.99, 16.49], [13.49, 16.99]), 0.3)
+        self.assertEqual(prices._jump(None, 10.0), 1.0)
 
 
 class SummaryTest(unittest.TestCase):
