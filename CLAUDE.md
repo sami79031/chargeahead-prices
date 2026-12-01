@@ -81,16 +81,22 @@ price beats a wrong one. Read the whole page, not its first price: OMV's
 list has four prices. Eldrive's terms allow
 other prices per station, and in summer 2025 it used them on two
 motorways: read its news page (https://www.eldrive.eu/bg-bg/news) too at
-every check, and remove the row while such a campaign runs. Keep them in README's "Not priced" list with the
-reason, so the weekly check does not propose them again. A `changed` of
-more than 30% is marked "needs eyes" by `summary`: open the page yourself
-before merging.
+every check, and withdraw its price (below) while such a campaign runs.
+Keep operators without a row in README's "Not priced" list with the reason,
+so the weekly check does not propose them again. A `changed` of more than
+30% is marked "needs eyes" by `summary`: open the page yourself before
+merging.
 
-**To withdraw a price**, remove its row; for a whole country outside
-Turkey, leave `"operators": []` (it passes the checks). The backend stops sending the price
-within 10 minutes of the merge. A phone that already has it shows an app
-price (`registered`) for up to 24 hours, other kinds as long as it keeps
-the search (30 days).
+**To withdraw a price**, keep its row: set `ac` and `dc` to null and
+`check` to `app`, take `acTiers` and `dcTiers` out, and say why in `note`.
+Don't remove the row: its stations would then be no one's, and a prefix of
+another row could price them. The weekly check leaves such a row alone and
+lists it under "Check by hand", so the price comes back only when someone
+puts it and `check: page` back. For a whole country outside Turkey, leave
+`"operators": []` (it passes the checks). The backend stops sending the
+price within about 15 minutes of the merge. A phone that already has it
+shows an app price (`registered`) for up to 24 hours, other kinds as long
+as it keeps the search (30 days).
 
 ## Turkey
 

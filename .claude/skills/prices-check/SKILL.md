@@ -57,7 +57,9 @@ given there no longer holds on their own page.
 
 Eldrive (Bulgaria): read its news page too
 (https://www.eldrive.eu/bg-bg/news). While a campaign charges another price
-at some stations, remove the row and say so in the pull request. If the
+at some stations, withdraw its price as `CLAUDE.md` says (never remove the
+row) and say so in the pull request. While it is withdrawn, still read the
+news page, and say under "Check by hand" when the campaign is over. If the
 news page can't be read, its `checked` does not move either: list the row
 under "Check by hand".
 
