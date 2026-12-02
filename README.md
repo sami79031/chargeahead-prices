@@ -23,8 +23,11 @@ guess. Bulgaria:
   (checked 2026-11-29).
 
 Prices are list prices: operators may charge less at some places or times,
-and app or membership prices can differ. They are checked weekly and every
-change is reviewed before it is published. They are provided as-is,
+and app or membership prices can differ. Every morning a script reads each
+operator's page: a price is updated only when the page's wording is the
+same but for its numbers and it moved 30% at most, and withdrawn when the
+page can't confirm it for three days, or at once when the page says
+something else. They are provided as-is,
 without warranty: the price that applies is the one the operator shows at
 the start of charging.
 

@@ -1,12 +1,19 @@
 ---
 name: prices-check
-description: Weekly check of ChargeAhead's per-operator charging prices (tr.json and any other <cc>.json). Reads each operator's own pricing page, updates prices and check dates on a branch, opens one pull request for Sami to merge, and posts a summary to Slack #charger-prices. Use when asked to "check prices", "run the weekly price check", or by the prices-check routine.
+description: Hand check of ChargeAhead's per-operator charging prices (tr.json and any other <cc>.json), for what the unattended daily check (check.py) can't do: prices it withdrew because their page changed, and new operators. Reads each operator's own pricing page, fixes rows on a branch and opens one pull request for Sami to merge. Use when asked to "check prices" or "fix a withdrawn price".
 ---
 
 # prices-check
 
 Read `CLAUDE.md` first. You propose; Sami approves by merging the pull
 request. Never merge, never push to `main`.
+
+The daily check (`check.py`) already confirms every price whose page still
+shows its quote, so start with the rows it could not: those with
+`withdrawn`. Its `why` says what happened. When the page's wording changed,
+write the page's new price text into `quote`, the numbers into `ac`/`dc`,
+`changed` and `checked` to today, and remove `withdrawn`. Check
+`python3 check.py run <copy of the file>` finds the new quote.
 
 ## 1. Start a branch
 
@@ -38,7 +45,7 @@ For each row in each `<cc>.json`:
     account (`kind: adhoc`) where the operator says in words that it is
     that; else its app's price without a subscription (`kind: registered`),
     and only where one price per current holds for the whole network.
-    Subscription prices go in `note`. Never change a row's kind in a weekly
+    Subscription prices go in `note`. Never change a row's kind in a routine
     check: list it under "Check by hand". An operator that prices per
     station, by time of day or by minute gets no row.
 - **`check: app`**: the price is only in the operator's app. Leave the row
@@ -55,13 +62,10 @@ its brand's other spellings in `keys` (how station data writes the brand:
 Skip operators in README's "Not priced on purpose" list unless the reason
 given there no longer holds on their own page.
 
-Eldrive (Bulgaria): read its news page too
-(https://www.eldrive.eu/bg-bg/news). While a campaign charges another price
-at some stations, withdraw its price as `CLAUDE.md` says (never remove the
-row) and say so in the pull request. While it is withdrawn, still read the
-news page, and say under "Check by hand" when the campaign is over. If the
-news page can't be read, its `checked` does not move either: list the row
-under "Check by hand".
+Eldrive (Bulgaria): its row's `watch` reads its news page every day and
+withdraws the price while a recent post speaks of prices. If the daily
+check withdrew it for a post that is not about prices, say so in the pull
+request; don't loosen `words` to bring it back early.
 
 A change `summary` marks "⚠ needs eyes" (over 30%, or a new row) goes in
 the pull request under its own heading with the page text, so Sami opens
@@ -85,18 +89,6 @@ the pull request with `gh api`:
 - Body: the `summary` lines; for each change, the page text you read;
   then "Check by hand" with each operator, its `source` and why.
 
-## 5. Tell Sami in Slack
-
-Post one message to **#charger-prices** with the Slack connector:
-
-- the summary lines (or "No price changes"),
-- the pull request link ("merge to publish; the app picks it up within 10
-  minutes"),
-- the "Check by hand" list: Sami opens each app, and replies with the
-  prices or edits the pull request.
-
-Never post anywhere else, never DM, never react.
-
-## 6. Finish
+## 5. Finish
 
 Print: `prices-check: <n> rows checked, <c> changed, <h> by hand, PR <url>`.

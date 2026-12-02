@@ -1,7 +1,8 @@
 name: unchecked prices
 # Daily: fails, and GitHub then mails whoever last edited the schedule, when
-# a price the app shows was not checked for 8 days: the weekly check did not
-# run, could not read the page, or its pull request was not merged.
+# a price the app shows was not checked for 4 days: the daily check
+# (check.yml) has stopped. The backend drops such a row after 5 days
+# (maxAgeDays), so this warns the day before.
 on:
   schedule:
     - cron: "41 6 * * *"
@@ -17,4 +18,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python3 prices.py due --days 8 --priced --fail
+      - run: python3 prices.py due --days 4 --priced --fail

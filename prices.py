@@ -63,7 +63,9 @@ GENERIC_KEYS = {"evcharging", "charging", "chargingstation", "chargingstations",
 # "Dc") would otherwise be read as not there.
 TABLE_FIELDS = {"country", "currency", "maxAgeDays", "note", "operators"}
 ROW_FIELDS = {"name", "keys", "prefixes", "exclude", "kind", "vat", "ac", "dc", "acTiers", "dcTiers",
-              "source", "check", "checked", "changed", "quote", "note"}
+              "source", "check", "checked", "changed", "quote", "note", "withdrawn", "watch"}
+WITHDRAWN_FIELDS = {"since", "why", "ac", "dc", "acTiers", "dcTiers"}
+WATCH_FIELDS = {"url", "words", "days"}
 
 MIN_PREFIX = 3   # OperatorKeys.minPrefixLength in the backend
 
@@ -202,8 +204,8 @@ def problems(path, table, today=None):
     for field in sorted(set(table) - TABLE_FIELDS):
         out.append(f"{where}: unknown field {field!r}")
     max_age = table.get("maxAgeDays")
-    if max_age is not None and not (isinstance(max_age, int) and 7 <= max_age <= 90):
-        out.append(f"{where}: maxAgeDays must be a whole number of days from 7 to 90")
+    if max_age is not None and not (isinstance(max_age, int) and 4 <= max_age <= 90):
+        out.append(f"{where}: maxAgeDays must be a whole number of days from 4 to 90")
     strict = country not in GRANDFATHERED
     rows = table.get("operators")
     # An empty list is the way to withdraw every price of a country.
@@ -246,12 +248,16 @@ def problems(path, table, today=None):
                 out.append(f"{at}: exclude {x!r} excludes nothing: it starts with none of the row's prefixes")
         if script and not any(script[1].search(k) for k in own):
             out.append(f"{at}: needs a key in {script[0]} letters too (how station data may write the brand)")
-        # Prices.
+        # Prices: as shown, or as they were when check.py withdrew them.
+        withdrawn = row.get("withdrawn")
+        if withdrawn is not None:
+            _withdrawn(withdrawn, row, at, out, today)
+        held = withdrawn if isinstance(withdrawn, dict) else row
         ac = dc = None
         ac_tiers = dc_tiers = []
         try:
-            ac, dc = price_range(row.get("ac"), bounds), price_range(row.get("dc"), bounds)
-            ac_tiers, dc_tiers = tiers(row.get("acTiers"), bounds), tiers(row.get("dcTiers"), bounds)
+            ac, dc = price_range(held.get("ac"), bounds), price_range(held.get("dc"), bounds)
+            ac_tiers, dc_tiers = tiers(held.get("acTiers"), bounds), tiers(held.get("dcTiers"), bounds)
             for label, rng, tier in (("ac", ac, ac_tiers), ("dc", dc, dc_tiers)):
                 if tier and rng != (min(t[2] for t in tier), max(t[3] for t in tier)):
                     out.append(f"{at}: {label} must be the tiers' [min, max] (summary and the weekly diff read it)")
@@ -269,7 +275,8 @@ def problems(path, table, today=None):
             if strict and ac and dc and ac[1] > dc[1]:
                 out.append(f"{at}: AC dearer than DC: are they swapped? (if the page really says so, ask Sami)")
             if ac is None and dc is None and not ac_tiers and not dc_tiers and row.get("check") != "app":
-                out.append(f"{at}: no AC or DC price (set check: app if it's only in the app)")
+                out.append(f"{at}: no AC or DC price (set check: app if it's only in the app)"
+                           if withdrawn is None else f"{at}: withdrawn keeps no price")
         except ValueError as e:
             out.append(f"{at}: {e}")
         if row.get("check") not in CHECKS:
@@ -292,27 +299,71 @@ def problems(path, table, today=None):
                     out.append(f"{at}: changed is after checked")
         except ValueError as e:
             out.append(f"{at}: {e}")
+        if "watch" in row:
+            _watch(row["watch"], row, at, out)
+        # check.py confirms a page price by finding its quote: without one,
+        # it would withdraw the price after three days.
+        if row.get("check") == "page":
+            quote = row.get("quote")
+            if not isinstance(quote, str) or not quote.strip():
+                out.append(f"{at}: quote the page's price text verbatim (quote-or-nothing)")
+            else:
+                found = numbers_in(quote)
+                priced = {x for r in (ac, dc) if r for x in r} | {
+                    x for t in (*ac_tiers, *dc_tiers) for x in t[2:]}
+                missing = sorted(x for x in priced if x not in found)
+                if missing:
+                    out.append(f"{at}: {', '.join(f'{m:g}' for m in missing)} not in the quote")
         if strict:
             if kind is None:
                 out.append(f"{at}: kind is required (adhoc: paying at the charger without an account; registered: the operator's app, without a subscription; list: a legally single list price)")
             if row.get("vat") not in VATS:
                 out.append(f"{at}: vat must be stated, assumed or added-20")
-            if row.get("check") == "page":
-                quote = row.get("quote")
-                if not isinstance(quote, str) or not quote.strip():
-                    out.append(f"{at}: quote the page's price text verbatim (quote-or-nothing)")
-                else:
-                    found = numbers_in(quote)
-                    priced = {x for r in (ac, dc) if r for x in r} | {
-                        x for t in (*ac_tiers, *dc_tiers) for x in t[2:]}
-                    missing = sorted(x for x in priced if x not in found)
-                    if missing:
-                        out.append(f"{at}: {', '.join(f'{m:g}' for m in missing)} not in the quote")
     for p, name in prefixes.items():
         for key, other in seen.items():
             if other != name and key == p:
                 out.append(f"{where}: {name}'s prefix {p!r} is {other}'s key")
     return out
+
+
+def _withdrawn(w, row, at, out, today):
+    """A price check.py withdrew: the row shows none, and keeps the numbers
+    so the price can come back when its page confirms it."""
+    if not isinstance(w, dict):
+        out.append(f"{at}: withdrawn must be an object")
+        return
+    for field in sorted(set(w) - WITHDRAWN_FIELDS):
+        out.append(f"{at}: withdrawn has an unknown field {field!r}")
+    if row.get("check") != "page":
+        out.append(f"{at}: withdrawn is check.py's, for a page price (by hand: null prices and check: app)")
+    if any(row.get(k) is not None for k in ("ac", "dc", "acTiers", "dcTiers")):
+        out.append(f"{at}: a withdrawn row shows no price: ac and dc null, no tiers")
+    if not any(w.get(k) is not None for k in ("ac", "dc", "acTiers", "dcTiers")):
+        out.append(f"{at}: withdrawn keeps no price")
+    if not isinstance(w.get("why"), str) or not w["why"].strip():
+        out.append(f"{at}: withdrawn needs a why")
+    try:
+        if day(w.get("since"), "withdrawn since") > today:
+            out.append(f"{at}: withdrawn since is in the future")
+    except ValueError as e:
+        out.append(f"{at}: {e}")
+
+
+def _watch(w, row, at, out):
+    """A news page check.py reads: a dated post speaking of prices withdraws
+    the row's price while it is recent."""
+    if not isinstance(w, dict) or set(w) != WATCH_FIELDS:
+        out.append(f"{at}: watch must be {{url, words, days}}")
+        return
+    if not isinstance(w["url"], str) or not w["url"].startswith("https://"):
+        out.append(f"{at}: watch url must be the operator's https page")
+    if not (isinstance(w["words"], list) and w["words"]
+            and all(isinstance(x, str) and x.strip() for x in w["words"])):
+        out.append(f"{at}: watch words must be a list of words")
+    if not (isinstance(w["days"], int) and not isinstance(w["days"], bool) and 7 <= w["days"] <= 365):
+        out.append(f"{at}: watch days must be a whole number from 7 to 365")
+    if row.get("check") != "page":
+        out.append(f"{at}: watch is for a page price")
 
 
 def _names(row, field, at, out):
