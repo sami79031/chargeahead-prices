@@ -1,0 +1,58 @@
+name: daily price check
+# Every morning: reads each operator's own page and publishes what it finds
+# to main, with nobody's help (check.py says what it may change). The
+# backend picks it up within 15 minutes. On a pull request it only reads
+# and reports, so a change to the check is tried on the real pages first.
+on:
+  schedule:
+    - cron: "17 4 * * *"   # 06:17 in Sofia, 07:17 in Istanbul
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - check.py
+      - prices.py
+      - "[a-z][a-z].json"
+      - .github/workflows/check.yml
+permissions:
+  contents: write
+concurrency:
+  # Pull requests apart: one waiting run per group, and the morning's must
+  # never be the one dropped.
+  group: price-check-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s tests
+      - name: Read every operator's page
+        run: python3 check.py run --report "$GITHUB_STEP_SUMMARY" --message "$RUNNER_TEMP/message"
+      - run: python3 prices.py validate
+      - name: Publish to main
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          if git diff --quiet -- '[a-z][a-z].json'; then
+            echo "Nothing to publish."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git add -- '[a-z][a-z].json'
+            git commit -q -F "$RUNNER_TEMP/message"
+            git push origin HEAD:main && exit 0
+            # Someone published meanwhile: check again on top of theirs,
+            # rather than replay today's decisions on rows they changed.
+            git fetch -q origin main
+            git reset -q --hard origin/main
+            rm -f "$RUNNER_TEMP/message"
+            python3 check.py run --message "$RUNNER_TEMP/message"
+            python3 prices.py validate
+            [ -f "$RUNNER_TEMP/message" ] || exit 0
+          done
+          exit 1

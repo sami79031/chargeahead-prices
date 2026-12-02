@@ -18,7 +18,8 @@ TODAY = dt.date(2026, 11, 21)
 def row(**kw):
     base = {"name": "ZES", "keys": ["Zorlu Energy Solutions"], "ac": 10.99, "dc": [12.99, 16.49],
             "source": "https://zes.net/tr/fiyatlandirma", "check": "page",
-            "checked": "2026-11-21", "changed": "2026-11-05"}
+            "checked": "2026-11-21", "changed": "2026-11-05",
+            "quote": "AC 10,99₺ / kWh DC-1 DC-2 12,99₺ / kWh - 16,49₺ / kWh"}
     return {**base, **kw}
 
 
@@ -29,7 +30,44 @@ class ValidateTest(unittest.TestCase):
 
     def test_a_good_table_passes(self):
         self.assertEqual(self.check([row(), row(name="Eşarj", keys=[], ac=9.9, dc=13.5,
-                                                 source="https://esarj.com/fiyatlandirma")]), [])
+                                                 source="https://esarj.com/fiyatlandirma",
+                                                 quote="AC 9,90 TL DC 13,50 TL")]), [])
+
+    def test_every_page_price_is_quoted(self):
+        # check.py confirms a price by its quote: without one it would be
+        # withdrawn after three days, in Turkey too.
+        self.assertIn("quote the page's price text", " ".join(self.check([row(quote=None)])))
+        self.assertIn("16.49 not in the quote", " ".join(self.check([row(quote="AC 10,99 DC 12,99")])))
+        self.assertEqual(self.check([row(ac=None, dc=None, check="app", quote=None)]), [])
+
+    def test_a_price_check_py_withdrew(self):
+        held = {"since": "2026-11-20", "why": "quote not on the page", "ac": 10.99, "dc": [12.99, 16.49]}
+        self.assertEqual(self.check([row(ac=None, dc=None, withdrawn=held)]), [])
+        cases = {
+            "shows no price": row(withdrawn=held),
+            "for a page price": row(ac=None, dc=None, check="app", withdrawn=held),
+            "keeps no price": row(ac=None, dc=None, withdrawn={**held, "ac": None, "dc": None}),
+            "needs a why": row(ac=None, dc=None, withdrawn={**held, "why": " "}),
+            "in the future": row(ac=None, dc=None, withdrawn={**held, "since": "2026-11-22"}),
+            "unknown field": row(ac=None, dc=None, withdrawn={**held, "when": "x"}),
+            "out of range": row(ac=None, dc=None, withdrawn={**held, "dc": 1649}),
+            "not in the quote": row(ac=None, dc=None, withdrawn={**held, "ac": 11.99}),
+        }
+        for problem, r in cases.items():
+            self.assertIn(problem, " ".join(self.check([r])), problem)
+
+    def test_a_watched_news_page(self):
+        watch = {"url": "https://zes.net/haberler", "words": ["fiyat"], "days": 92}
+        self.assertEqual(self.check([row(watch=watch)]), [])
+        cases = {
+            "{url, words, days}": row(watch={"url": "https://zes.net/haberler"}),
+            "https page": row(watch={**watch, "url": "http://zes.net"}),
+            "list of words": row(watch={**watch, "words": []}),
+            "from 7 to 365": row(watch={**watch, "days": 3}),
+            "for a page price": row(ac=None, dc=None, check="app", watch=watch),
+        }
+        for problem, r in cases.items():
+            self.assertIn(problem, " ".join(self.check([r])), problem)
 
     def test_app_only_rows_may_have_no_price(self):
         self.assertEqual(self.check([row(ac=None, dc=None, check="app")]), [])

@@ -16,12 +16,21 @@ Everything here is public: put nothing in this repo you wouldn't publish.
   `[min, max]` range, or `null` when not offered or not known.
 - `keys`: other spellings of the brand in station data, so the backend
   matches a station to its operator.
-- `check`: `page` when the price is on the operator's own website, `app`
-  when only its app shows it (Sami checks those by hand).
+- `check`: `page` when the price is on the operator's own website (the
+  daily check reads it), `app` when only its app shows it (nothing checks
+  it).
+- `withdrawn`: set by `check.py` only. The price it took out (`ac`, `dc`,
+  tiers), `since` and `why`; the row shows null prices meanwhile, and the
+  price comes back by itself when its page confirms it.
+- `watch`: `{"url", "words", "days"}`, the operator's news page. While a
+  post dated within `days` has a word starting with one of `words`, the
+  daily check withdraws the price (Eldrive: campaigns at some stations).
 - `checked`: the day the price was last seen to be current; `changed`: the
   day it last changed. The app shows "as of <checked>" (and "N days ago"
   from a week), greys a price after 21 days, and the backend drops a row
-  after the table's `maxAgeDays` (60 without one; Bulgaria 45).
+  after the table's `maxAgeDays` (60 without one). Both tables say 5: the
+  daily check moves `checked` every morning, so a price older than that
+  means the check has stopped, and the backend then hides it by itself.
 - `kind`: `list` for a legally single list price (Turkey), `adhoc` for the
   operator's price for paying at the charger without an account (AFIR
   art. 5), `registered` for what a customer registered in the operator's
@@ -38,8 +47,9 @@ Everything here is public: put nothing in this repo you wouldn't publish.
   where the operator prices by power band; `ac`/`dc` is then the tiers'
   `[min, max]`. List every band: one tier alone is refused, and the backend
   shows no price for a current with a tier it can't trust.
-- `quote`: the page's price text, verbatim, in its language (required for
-  `check: page` outside Turkey). Every number in `ac`, `dc` and the tiers
+- `quote`: the page's price text, verbatim, in its language, as
+  `check.py`'s `page_text` writes it (spaces as one); required for every
+  `check: page` row, Turkey too, as the daily check finds the price by it. Every number in `ac`, `dc` and the tiers
   must appear in it: quote-or-nothing, so a price is never typed from
   memory.
 - `vat`: `stated` (the page says VAT is included), `assumed` (consumer
@@ -57,14 +67,22 @@ Everything here is public: put nothing in this repo you wouldn't publish.
 
 - Prices come from each operator's **own** public page or app. Never copy
   from comparison sites or news: their compiled tables are their work.
-- Every change goes through a pull request that Sami merges. Routines and
+- The daily check (`check.py`, run by `.github/workflows/check.yml` at
+  04:17 UTC) is the one thing that publishes to `main` by itself. It only
+  moves `checked`, updates a price whose quote is unchanged but for its
+  numbers and that moved 30% at most, and withdraws or brings back a price
+  (`withdrawn`). It withdraws a price at once when its page says something
+  else it can't take over (a move of more than 30%, numbers it can't tell
+  apart, a tiered price's page changed, a recent news post about prices),
+  and after 3 days when its page can't be read or no longer has the quote.
+- Everything else (a new row, keys, kind, a quote's words, a price withdrawn
+  by hand) goes through a pull request that Sami merges. Routines and
   sessions never merge and never push to `main`.
 - `python3 prices.py validate` must pass (CI runs it on every pull request).
-- Slack: only **#charger-prices**, through the Slack connector; no DMs, no
-  reactions.
-- The weekly check is the `prices-check` skill.
-- `unchecked.yml` fails daily once a shown price is 8 days unchecked. Check
-  or withdraw the row; never move `checked` just to quiet it.
+- The `prices-check` skill is for what the daily check can't do: a price it
+  withdrew because its page changed, and new operators.
+- `unchecked.yml` fails daily once a shown price is 4 days unchecked: the
+  daily check has stopped. Never move `checked` by hand just to quiet it.
 
 ## Bulgaria
 
@@ -80,19 +98,20 @@ Lidl, Kaufland, EVN2GO, Wink as of 2026-11-29), or that price per station
 price beats a wrong one. Read the whole page, not its first price: OMV's
 list has four prices. Eldrive's terms allow
 other prices per station, and in summer 2025 it used them on two
-motorways: read its news page (https://www.eldrive.eu/bg-bg/news) too at
-every check, and withdraw its price (below) while such a campaign runs.
+motorways: its row's `watch` reads its news page every day and withdraws
+the price while a recent post speaks of prices.
 Keep operators without a row in README's "Not priced" list with the reason,
-so the weekly check does not propose them again. A `changed` of more than
+so no one proposes them again. A `changed` of more than
 30% is marked "needs eyes" by `summary`: open the page yourself before
 merging.
 
 **To withdraw a price**, keep its row: set `ac` and `dc` to null and
 `check` to `app`, take `acTiers` and `dcTiers` out, and say why in `note`.
 Don't remove the row: its stations would then be no one's, and a prefix of
-another row could price them. The weekly check leaves such a row alone and
-lists it under "Check by hand", so the price comes back only when someone
-puts it and `check: page` back. For a whole country outside Turkey, leave
+another row could price them. The daily check leaves such a row alone,
+so the price comes back only when someone puts it and `check: page` back
+(the daily check's own withdrawals, under `withdrawn`, come back by
+themselves). For a whole country outside Turkey, leave
 `"operators": []` (it passes the checks). The backend stops sending the
 price within about 15 minutes of the merge. A phone that already has it
 shows an app price (`registered`) for up to 24 hours, other kinds as long
