@@ -1,6 +1,8 @@
 """Run: python3 -m unittest discover -s tests"""
 
+import contextlib
 import datetime as dt
+import io
 import json
 import sys
 import tempfile
@@ -101,11 +103,25 @@ class BulgariaTest(unittest.TestCase):
     """Countries without a one-price law must show their evidence."""
 
     def check(self, rows, **table):
-        t = {"country": "BG", "currency": "EUR", "operators": rows, **table}
+        t = {"country": "BG", "currency": "EUR", "maxAgeDays": 45, "operators": rows, **table}
         return prices.problems(Path("bg.json"), t, dt.date(2026, 11, 29))
 
     def test_a_good_row_passes(self):
         self.assertEqual(self.check([bg_row()], maxAgeDays=45), [])
+
+    def test_an_empty_table_withdraws_a_country(self):
+        self.assertEqual(self.check([], maxAgeDays=45), [])
+
+    def test_a_swap_of_ac_and_dc(self):
+        self.assertIn("swapped", " ".join(self.check([bg_row(ac=0.50, dc=0.45)], maxAgeDays=45)))
+
+    def test_rows_never_live_longer_than_45_days(self):
+        for table in ({"maxAgeDays": None}, {"maxAgeDays": 46}):
+            self.assertIn("45 at most", " ".join(self.check([bg_row()], **table)))
+
+    def test_the_kinds(self):
+        for kind in ("list", "adhoc", "registered"):
+            self.assertEqual(self.check([bg_row(kind=kind)], maxAgeDays=45), [])
 
     def test_evidence_is_required(self):
         cases = {
@@ -206,6 +222,19 @@ class TurkeyTest(unittest.TestCase):
         self.assertEqual(missing, [])
 
 
+class PublishedBulgariaTest(unittest.TestCase):
+    def test_no_row_claims_to_be_paid_at_the_charger(self):
+        # On 2026-11-30 no Bulgarian operator said in words that its
+        # published price is paid at the charger without an account. A row
+        # may become adhoc only with such a sentence: then name it here.
+        file = prices.ROOT / "bg.json"
+        if not file.exists():
+            return   # withdrawn
+        table = json.loads(file.read_text())
+        proven = set()
+        self.assertEqual({r["name"] for r in table["operators"] if r["kind"] != "registered"} - proven, set())
+
+
 class JumpTest(unittest.TestCase):
     def test_a_move_of_over_30_percent_needs_eyes(self):
         self.assertGreater(prices._jump(10.0, 13.5), 0.3)
@@ -249,6 +278,26 @@ class DueTest(unittest.TestCase):
             f.write_text(json.dumps({"country": "TR", "currency": "TRY", "operators": [
                 row(checked="2026-11-14"), row(name="New", keys=[], checked="2026-11-20")]}))
             self.assertEqual(prices.due(7, [f], TODAY), ["TR ZES: checked 2026-11-14"])
+
+    def test_the_alert_is_about_prices_the_app_shows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "tr.json"
+            old = "2026-11-13"
+            f.write_text(json.dumps({"country": "TR", "currency": "TRY", "operators": [
+                row(checked=old), row(name="App only", ac=None, dc=None, check="app", checked=old),
+                row(name="DC only", ac=None, checked=old), row(name="Week", checked="2026-11-14")]}))
+            self.assertEqual(prices.due(8, [f], TODAY, priced=True),
+                             ["TR ZES: checked 2026-11-13", "TR DC only: checked 2026-11-13"])
+
+    def test_the_alert_fails_only_when_asked_and_due(self):
+        real = prices.due
+        try:
+            for rows, args, code in ((["TR ZES"], ["--fail"], 1), (["TR ZES"], [], 0), ([], ["--fail"], 0)):
+                prices.due = lambda *a, **k: rows
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(prices.main(["due", *args]), code)
+        finally:
+            prices.due = real
 
 
 if __name__ == "__main__":

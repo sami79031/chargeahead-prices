@@ -33,9 +33,14 @@ For each row in each `<cc>.json`:
     Never write a number you did not read on the page: quote or nothing.
   - Page unreadable, or the numbers unclear (members only, excl. VAT, a
     campaign): leave the row as it is and list it under "Check by hand".
-  - Outside Turkey, record only the price for paying at the charger
-    without an account (`kind: adhoc`); app and membership prices go in
-    `note`. A per-minute-only or app-only operator gets no row.
+    Exception: Eldrive, below.
+  - Outside Turkey, record the price for paying at the charger without an
+    account (`kind: adhoc`) where the operator says in words that it is
+    that; else its app's price without a subscription (`kind: registered`),
+    and only where one price per current holds for the whole network.
+    Subscription prices go in `note`. Never change a row's kind in a weekly
+    check: list it under "Check by hand". An operator that prices per
+    station, by time of day or by minute gets no row.
 - **`check: app`**: the price is only in the operator's app. Leave the row
   and list it under "Check by hand" with its `source`.
 
@@ -47,8 +52,16 @@ New operator found on an operator's own site or in drivers' reports? Add a
 row with `check: page` or `app`, its `source`, `kind`, `vat`, `quote`, and
 its brand's other spellings in `keys` (how station data writes the brand:
 "Zorlu Energy Solutions" for ZES; in Bulgaria the Cyrillic spelling too).
-Skip operators in README's "Not priced on purpose" list unless they now
-publish a pay-at-the-charger price on their own page.
+Skip operators in README's "Not priced on purpose" list unless the reason
+given there no longer holds on their own page.
+
+Eldrive (Bulgaria): read its news page too
+(https://www.eldrive.eu/bg-bg/news). While a campaign charges another price
+at some stations, withdraw its price as `CLAUDE.md` says (never remove the
+row) and say so in the pull request. While it is withdrawn, still read the
+news page, and say under "Check by hand" when the campaign is over. If the
+news page can't be read, its `checked` does not move either: list the row
+under "Check by hand".
 
 A change `summary` marks "⚠ needs eyes" (over 30%, or a new row) goes in
 the pull request under its own heading with the page text, so Sami opens

@@ -9,7 +9,7 @@ a release.
 
     python3 prices.py validate [files...]   check every table (CI runs this)
     python3 prices.py summary [BASE]        what changed against BASE (default origin/main), as Markdown
-    python3 prices.py due [--days N]        rows not checked for N days (default 7)
+    python3 prices.py due [--days N]        rows not checked for N days (default 7); --priced --fail: the daily alert
     python3 prices.py by-hand               rows whose price is only in the operator's app
     python3 prices.py key NAME              the backend's operator key for a brand name
 
@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 CHECKS = ("page", "app")
-KINDS = ("list", "adhoc")
+KINDS = ("list", "adhoc", "registered")
 VATS = ("stated", "assumed", "added-20")
 
 # What a kWh can cost, by currency: the backend drops a price outside as a
@@ -206,8 +206,13 @@ def problems(path, table, today=None):
         out.append(f"{where}: maxAgeDays must be a whole number of days from 7 to 90")
     strict = country not in GRANDFATHERED
     rows = table.get("operators")
-    if not isinstance(rows, list) or not rows:
+    # An empty list is the way to withdraw every price of a country.
+    if not isinstance(rows, list):
+        return out + [f"{where}: operators must be a list"]
+    if not rows and not strict:
         return out + [f"{where}: no operators"]
+    if strict and (max_age is None or (isinstance(max_age, int) and max_age > 45)):
+        out.append(f"{where}: maxAgeDays is required here, 45 at most (without it a row lives 60 days unchecked)")
     seen, prefixes = {}, {}
     script = SCRIPTS.get(country)
     for i, row in enumerate(rows, 1):
@@ -261,6 +266,8 @@ def problems(path, table, today=None):
                     if t[0] is None and t[1] is None:
                         out.append(f"{at}: a {label} tier needs minKw or maxKw")
                         break
+            if strict and ac and dc and ac[1] > dc[1]:
+                out.append(f"{at}: AC dearer than DC: are they swapped? (if the page really says so, ask Sami)")
             if ac is None and dc is None and not ac_tiers and not dc_tiers and row.get("check") != "app":
                 out.append(f"{at}: no AC or DC price (set check: app if it's only in the app)")
         except ValueError as e:
@@ -269,7 +276,7 @@ def problems(path, table, today=None):
             out.append(f"{at}: check must be page or app")
         kind = row.get("kind")
         if kind is not None and kind not in KINDS:
-            out.append(f"{at}: kind must be list or adhoc")
+            out.append(f"{at}: kind must be list, adhoc or registered")
         src = row.get("source")
         if not isinstance(src, str) or not src.startswith("https://"):
             out.append(f"{at}: source must be the operator's https page")
@@ -287,7 +294,7 @@ def problems(path, table, today=None):
             out.append(f"{at}: {e}")
         if strict:
             if kind is None:
-                out.append(f"{at}: kind is required (adhoc: paying at the charger; list: a legally single list price)")
+                out.append(f"{at}: kind is required (adhoc: paying at the charger without an account; registered: the operator's app, without a subscription; list: a legally single list price)")
             if row.get("vat") not in VATS:
                 out.append(f"{at}: vat must be stated, assumed or added-20")
             if row.get("check") == "page":
@@ -328,6 +335,11 @@ def summary(base="origin/main", paths=None):
     """What changed in the tables against `base`, as Markdown lines. A move
     of more than 30% is marked: Sami opens the source page before merging."""
     lines = []
+    if paths is None:
+        gone = subprocess.run(["git", "diff", "--name-only", "--diff-filter=D", base, "--", "[a-z][a-z].json"],
+                              cwd=ROOT, capture_output=True, text=True).stdout.split()
+        lines += [f"- {Path(f).stem.upper()} **table deleted**: every price of the country is withdrawn ⚠ needs eyes"
+                  for f in gone]
     for path, now in tables(paths):
         try:
             old = json.loads(subprocess.run(
@@ -371,11 +383,15 @@ def _jump(old, new):
     return max(abs(b[0] - a[0]) / a[0], abs(b[1] - a[1]) / a[1])
 
 
-def due(days, paths=None, today=None):
+def due(days, paths=None, today=None, priced=False):
+    """Rows not checked for `days` days; with `priced`, only those whose
+    price the app shows (an app-only row has none, and nothing checks it)."""
     today = today or dt.date.today()
     out = []
     for path, t in tables(paths):
         for r in t.get("operators", []):
+            if priced and all(r.get(k) is None for k in ("ac", "dc", "acTiers", "dcTiers")):
+                continue
             checked = dt.date.fromisoformat(r["checked"])
             if (today - checked).days >= days:
                 out.append(f"{path.stem.upper()} {r['name']}: checked {r['checked']}")
@@ -391,6 +407,8 @@ def main(argv=None):
     s.add_argument("base", nargs="?", default="origin/main")
     d = sub.add_parser("due")
     d.add_argument("--days", type=int, default=7)
+    d.add_argument("--priced", action="store_true", help="only rows with a price")
+    d.add_argument("--fail", action="store_true", help="exit 1 when any row is due (the daily alert)")
     sub.add_parser("by-hand")
     k = sub.add_parser("key")
     k.add_argument("name")
@@ -405,7 +423,9 @@ def main(argv=None):
     if args.cmd == "summary":
         print("\n".join(summary(args.base)) or "No changes.")
     elif args.cmd == "due":
-        print("\n".join(due(args.days)) or "Nothing due.")
+        rows = due(args.days, priced=args.priced)
+        print("\n".join(rows) or "Nothing due.")
+        return 1 if rows and args.fail else 0
     elif args.cmd == "key":
         print(fold(args.name))
     else:
