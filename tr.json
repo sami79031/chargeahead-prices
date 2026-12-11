@@ -21,7 +21,7 @@
       ],
       "source": "https://zes.net/tr/fiyatlandirma",
       "check": "page",
-      "checked": "2026-12-10",
+      "checked": "2026-12-11",
       "changed": null,
       "quote": "AC 10,99₺ / kWh DC-1 DC-2 12,99₺ / kWh - 16,49₺ / kWh",
       "note": "Page says prices may vary by location; it doesn't state KDV (Turkish consumer prices include it)."
@@ -42,7 +42,7 @@
       ],
       "source": "https://www.trugo.com.tr/price",
       "check": "page",
-      "checked": "2026-12-10",
+      "checked": "2026-12-11",
       "changed": null,
       "quote": "DC cihazlar için 1 kWh ücreti 12,00 TL - 14,98 TL AC cihazlar için 1 kWh ücreti 9,95 TL",
       "note": "DC range by location; KDV not stated on the page."
@@ -59,7 +59,7 @@
       "dc": 13.99,
       "source": "https://beefull.com/tarifeler/elektrikli-arac-tarifesi/",
       "check": "page",
-      "checked": "2026-12-10",
+      "checked": "2026-12-11",
       "changed": null,
       "quote": "AC SOKET TARİFESİ Fiyat / Birim 9,90 TL/kWh Soket: Tip-2 DC SOKET TARİFESİ Fiyat / Birim 13,99 TL/kWh",
       "note": "Tüm fiyatlarımıza KDV dahildir."
@@ -82,7 +82,7 @@
       ],
       "source": "https://otopriz.com.tr/uyelik-ve-tarifeler",
       "check": "page",
-      "checked": "2026-12-10",
+      "checked": "2026-12-11",
       "changed": "2026-01-20",
       "quote": "AC Şarj Tarifeleri TÜKETİM Tüm AC Type 2 Soketler FİYAT/BİRİM 7,92 – 9,90 TL/kWh DC Şarj Tarifeleri TÜKETİM Tüm DC CCS Soketler FİYAT/BİRİM 9,73 – 13,90 TL/kWh",
       "note": "KDV dahil; tariff dated 20.01.2026 on the page."
@@ -103,7 +103,7 @@
       "dc": 11.99,
       "source": "https://www.petrolofisi.com.tr/urun-ve-hizmetler/e-power",
       "check": "page",
-      "checked": "2026-12-10",
+      "checked": "2026-12-11",
       "changed": null,
       "quote": "AC Şarj Tarifeleri Fiyat / Birim AC Tip 2 Soketler 8.99 TL/KWh DC Şarj Tarifeleri Fiyat / Birim DC Tip CCS Soketler 11.99 TL/KWh",
       "note": "Use the Turkish page; the English one still shows older prices. KDV dahil."
@@ -129,7 +129,7 @@
       ],
       "source": "https://www.aksasarj.com.tr/ucretler",
       "check": "page",
-      "checked": "2026-12-10",
+      "checked": "2026-12-11",
       "changed": "2026-08-07",
       "quote": "AC 9,90 - 10,90 TL / kWh DC 11,99 - 13,99 TL / kWh",
       "note": "Price depends on the station. KDV dahil."
@@ -154,7 +154,7 @@
       ],
       "source": "https://www.watmobilite.com/cozumler/kamusal-alanlar",
       "check": "page",
-      "checked": "2026-12-10",
+      "checked": "2026-12-11",
       "changed": null,
       "quote": "WAT Mobilite AC Tarife AC: 9,99 - 10,99 ₺/kWh WAT Mobilite DC Tarife DC: 11,99 - 14,49 ₺/kWh",
       "note": "Discounted stations listed on the same page; KDV not stated."
