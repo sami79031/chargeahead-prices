@@ -1,0 +1,55 @@
+name: price tables
+# Publishes the country tables (`<cc>.json`) of main as a release in the
+# private bucket (release.py), which the ChargeAhead backend will read instead
+# of this repository. After every merge that changes one, and after the daily
+# check (check.yml calls this: a push by its token starts no workflow), so a
+# correction is there within minutes and a list not published for two days
+# means something stopped.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "[a-z][a-z].json"
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      first:
+        description: The bucket has no release yet, start its list
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  # One at a time, and each takes main as it is then: the last one waiting
+  # has everything the ones before it had.
+  group: price-tables
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write  # the login to Google Cloud, with no key stored
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install -q -r requirements.txt
+      - run: python3 prices.py validate
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: chargeahead-512412
+          workload_identity_provider: projects/946814460494/locations/global/workloadIdentityPools/github/providers/github-actions
+          service_account: places-prices-publisher@chargeahead-512412.iam.gserviceaccount.com
+      - name: Publish to the bucket
+        env:
+          FIRST: ${{ inputs.first && '--first' || '' }}
+        run: |
+          mkdir tables
+          cp [a-z][a-z].json tables/
+          python3 release.py publish chargeahead-places-prices/price-tables tables --keep 7 $FIRST
