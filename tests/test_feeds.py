@@ -1,9 +1,13 @@
 """Run: python3 -m unittest discover -s tests"""
 
+import contextlib
+import datetime as dt
+import io
 import json
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -115,6 +119,145 @@ class ShrinkTest(unittest.TestCase):
                 with self.assertRaises((OSError, ValueError)):
                     feeds.main(["build", f"{tmp}/out", "--only", "nl", "--previous", str(broken)])
             self.assertFalse((Path(tmp) / "out").exists())
+
+
+def refusal(code):
+    return urllib.error.HTTPError("https://x", code, "no", {}, None)
+
+
+class Server:
+    """OCPDB, answering what it is told to; time passes only by waiting."""
+
+    def __init__(self, *answers):
+        self.answers, self.urls, self.waits, self.now = list(answers), [], [], 0
+        self.source = feeds.Ocpdb(fetch=self.fetch, sleep=self.sleep, clock=lambda: self.now)
+
+    def fetch(self, url):
+        self.urls.append(url)
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def sleep(self, seconds):
+        self.waits.append(seconds)
+        self.now += seconds
+
+
+class OcpdbTest(unittest.TestCase):
+    def setUp(self):
+        quiet = contextlib.redirect_stderr(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+
+    def test_pages_are_asked_one_by_one_with_a_pause_after_each(self):
+        s = Server('{"items": [1, 2], "next_offset": 1000}', '{"items": [3]}')
+        self.assertEqual(feeds.ocpdb_all(s.source, "locations?source_uid=a"), [1, 2, 3])
+        self.assertEqual([u.split("locations")[1] for u in s.urls],
+                         [f"?source_uid=a&sorted_by=id&limit=1000&offset={o}" for o in (0, 1000)])
+        self.assertEqual(s.waits, [feeds.Ocpdb.PAUSE] * 2)
+
+    def test_a_refusal_a_timeout_or_a_broken_answer_is_asked_again(self):
+        s = Server(refusal(429), TimeoutError(), refusal(502), "<html>",
+                   '{"message": "maintenance"}', '{"items": []}', refusal(429), '{"items": []}')
+        s.source.page("a")
+        self.assertEqual(s.waits, [15, 60, 60, 60, 60, 5])
+        s.source.page("b")
+        self.assertEqual(s.waits[6:], [15, 5])
+
+    def test_it_gives_up_within_its_patience(self):
+        s = Server(refusal(429))
+        with self.assertRaises(feeds.SourceDown):
+            s.source.page("a")
+        self.assertLessEqual(s.now, feeds.Ocpdb.PATIENCE)
+        self.assertGreater(s.now, feeds.Ocpdb.PATIENCE - 16)
+
+    def test_a_server_that_answers_too_slowly_is_given_up_too(self):
+        s = Server('{"items": [1], "next_offset": 1}')
+        s.source.PAUSE = 600
+        s.source._sleep(feeds.Ocpdb.PATIENCE)
+        with self.assertRaisesRegex(feeds.SourceDown, "not read within 45 minutes"):
+            feeds.ocpdb_all(s.source, "a")
+
+    def test_a_wrong_request_is_not_asked_again(self):
+        s = Server(refusal(404))
+        with self.assertRaises(feeds.SourceDown):
+            s.source.page("a")
+        self.assertEqual((len(s.urls), s.waits), (1, []))
+
+
+class KeptTest(unittest.TestCase):
+    """The German source down: its last good prices beside today's Dutch ones."""
+
+    NL = (52.36, 4.90, "EFL", [[1, 50.0, 300.0, 0.69, 0.69, None, None]], "NDW", "2026-11-01", "EUR")
+    BORDER = (51.90, 6.10, "Fastned", [[None, None, None, 0.7, 0.7, None, 0.35]], "NDW", "2026-11-01", "EUR")
+    DE = [(51.91, 6.11, "EnBW", [[0, None, None, 0.49, 0.59, 0.1, None], [1, None, None, 0.6, 0.6, None, None]],
+           "MobiData BW · EnBW", "2026-11-02", "EUR"),
+          (48.137, 11.575, "", [[1, None, None, 0.59, 0.59, None, None]], "MobiData BW · X", "2026-11-03", "EUR")]
+    DAY = dt.datetime(2026, 12, 24, 3, 17, tzinfo=dt.timezone.utc)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        feeds.write_cells([self.NL, self.BORDER, *self.DE], self.tmp / "last", now=self.DAY,
+                          counts={"NL": 2, "DE": 2})
+
+    def build(self, out, last, german):
+        printed = io.StringIO()
+        with mock.patch.object(feeds, "ndw", return_value=[self.NL, self.BORDER]), \
+                mock.patch.object(feeds, "ocpdb", **german), \
+                contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
+            code = feeds.main(["build", str(self.tmp / out), "--previous", str(self.tmp / last / "ocpi" / "index.json")])
+        return code, printed.getvalue()
+
+    def read(self, out, name):
+        return json.loads((self.tmp / out / "ocpi" / f"{name}.json").read_text())
+
+    def test_the_last_german_prices_are_kept_with_their_own_date(self):
+        # Two days in a row, the second from what the first published.
+        for last, out in (("last", "one"), ("one", "two")):
+            code, said = self.build(out, last, {"side_effect": feeds.SourceDown("429")})
+            self.assertEqual(code, 0)
+            self.assertIn("::warning::DE: 429. Its last good prices, of 2026-12-24T03:17:00Z", said)
+        self.assertCountEqual(feeds.last_sites(self.tmp / "two" / "ocpi", "DE"), self.DE)
+        index = self.read("two", "index")
+        self.assertEqual(index["countries"], {"NL": 2, "DE": 2})
+        self.assertEqual(index["countriesBuiltAt"]["DE"], "2026-12-24T03:17:00Z")
+        self.assertEqual(index["countriesBuiltAt"]["NL"], index["importedAt"])
+        # The app shows a file's date: the old one wherever a German price is.
+        self.assertEqual(self.read("two", feeds.cell_of(48.137, 11.575))["importedAt"], "2026-12-24T03:17:00Z")
+        self.assertEqual(self.read("two", feeds.cell_of(51.90, 6.10))["importedAt"], "2026-12-24T03:17:00Z")
+        self.assertEqual(self.read("two", feeds.cell_of(52.36, 4.90))["importedAt"], index["importedAt"])
+
+    def test_once_the_source_answers_everything_is_new_again(self):
+        self.build("one", "last", {"side_effect": feeds.SourceDown("429")})
+        self.build("two", "one", {"return_value": self.DE})
+        index = self.read("two", "index")
+        self.assertEqual(set(index["countriesBuiltAt"].values()), {index["importedAt"]})
+        self.assertEqual(self.read("two", feeds.cell_of(51.90, 6.10))["importedAt"], index["importedAt"])
+
+    def test_with_nothing_to_keep_nothing_is_published(self):
+        with mock.patch.object(feeds, "ndw", return_value=[self.NL]), \
+                mock.patch.object(feeds, "ocpdb", side_effect=feeds.SourceDown("429")), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(feeds.SourceDown):
+            feeds.main(["build", str(self.tmp / "out")])
+        self.assertFalse((self.tmp / "out").exists())
+
+    def test_a_broken_german_answer_is_no_reason_to_keep_the_old_ones(self):
+        with self.assertRaises(KeyError):
+            self.build("one", "last", {"side_effect": KeyError("uid")})
+
+    def test_age_names_the_country_whose_prices_are_old(self):
+        self.build("one", "last", {"side_effect": feeds.SourceDown("429")})
+        index = self.read("one", "index")
+        index["importedAt"] = index["countriesBuiltAt"]["NL"] = "2026-12-27T04:00:00Z"
+        three = dt.timedelta(days=3)
+        self.assertEqual(feeds.age(index, 3, self.DAY + three), {})
+        self.assertEqual(feeds.age(index, 3, self.DAY + three + dt.timedelta(minutes=1)), {"DE": self.DAY})
+        # An index from before `countriesBuiltAt` has one date for all.
+        del index["countriesBuiltAt"]
+        self.assertEqual(feeds.age(index, 3, self.DAY + three + dt.timedelta(hours=1)), {})
 
 
 class CellsTest(unittest.TestCase):
