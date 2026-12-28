@@ -341,11 +341,9 @@ def main(argv=None):
         print(f"DE: {len(de)} priced sites", file=sys.stderr)
         sites += de
         counts["DE"] = len(de)
-    if args.previous and Path(args.previous).is_file():
-        try:
-            previous = json.loads(Path(args.previous).read_text())
-        except json.JSONDecodeError:
-            previous = None
+    if args.previous:
+        # One that is missing or unreadable raises: never published unchecked.
+        previous = json.loads(Path(args.previous).read_text())
         if bad := shrunk(counts, previous):
             print(f"refusing to publish: {', '.join(bad)} fell below half of the last import "
                   f"({previous.get('countries')} -> {counts}); yesterday's files stay", file=sys.stderr)

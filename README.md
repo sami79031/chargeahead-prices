@@ -50,6 +50,32 @@ not given are left out; blocking fees and parking are left out; sites are
 matched to ChargeAhead's stations by position and operator. Each price in
 the app names its source.
 
+## The private bucket
+
+The tables and the open-data files are also published, as releases, to the
+Google Cloud Storage bucket `chargeahead-places-prices` (`release.py`), which
+the backend will read instead of this repository later:
+
+```
+price-tables/live.json                  {"release": "<id>", "kept": ["<id>", …], "movedAt": "…"}
+price-tables/releases/<id>/bg.json
+price-feeds/live.json
+price-feeds/releases/<id>/index.json    the same files as `ocpi/` on the `feeds` branch
+```
+
+A release never changes once it is live, and `live.json` moves to a new one only when all of
+it is there. The last 7 of each are kept. The tables are published after every
+merge that changes one and after each daily check, the open data once a day.
+The very first release of each needs the workflow's `first` ticked. The
+Actions log in without a stored key: Google Cloud accepts only the `main`
+branch.
+
+To undo a bad list, make an older release live, with a Google login that may
+write to the bucket: `python3 release.py show chargeahead-places-prices/price-tables`,
+then `python3 release.py restore chargeahead-places-prices/price-tables <id>`.
+For a table, **also revert the change on `main`**: the next run would publish
+it again. Until the backend reads the bucket, only `main` counts.
+
 `python3 prices.py validate` checks the files; `python3 prices.py summary`
 shows what a branch changes.
 

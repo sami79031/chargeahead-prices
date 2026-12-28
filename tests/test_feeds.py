@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import feeds  # noqa: E402
@@ -104,6 +105,16 @@ class ShrinkTest(unittest.TestCase):
         self.assertEqual(feeds.shrunk({"NL": 47100, "DE": 0}, previous), ["DE"])
         self.assertEqual(feeds.shrunk({"NL": 30000, "DE": 25000}, previous), [])
         self.assertEqual(feeds.shrunk({"NL": 10}, None), [])
+
+    def test_a_previous_index_that_cannot_be_read_publishes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(feeds, "ndw", return_value=[]):
+            broken = Path(tmp) / "index.json"
+            for text in (None, "<html>"):
+                if text:
+                    broken.write_text(text)
+                with self.assertRaises((OSError, ValueError)):
+                    feeds.main(["build", f"{tmp}/out", "--only", "nl", "--previous", str(broken)])
+            self.assertFalse((Path(tmp) / "out").exists())
 
 
 class CellsTest(unittest.TestCase):

@@ -2,6 +2,8 @@
 
 Public per-operator EV charging prices that the ChargeAhead backend reads
 every 10 minutes (`PRICE_TABLES_URL`), one file per country: `tr.json`.
+Every table on `main` is also published to a private bucket (`tables.yml`,
+`release.py`; README, "The private bucket").
 Everything here is public: put nothing in this repo you wouldn't publish.
 
 ## What a row is

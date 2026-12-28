@@ -56,3 +56,11 @@ jobs:
             [ -f "$RUNNER_TEMP/message" ] || exit 0
           done
           exit 1
+  # In the private bucket too, once main has today's prices.
+  tables:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/tables.yml
