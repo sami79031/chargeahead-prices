@@ -1,5 +1,5 @@
 name: feeds
-# Daily: imports the open price feeds (NDW, MobiData BW) into per-area files
+# Daily: imports the open price feeds (README, "Open-data sources") into per-area files
 # and publishes them twice: on the `feeds` branch, one commit, replaced each
 # day so the repository doesn't grow, which the ChargeAhead backend reads; and
 # as a release in the private bucket (release.py), which it will read instead.
@@ -31,8 +31,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: python3 -m unittest discover -s tests
-      # The last publish: to refuse a feed that shrank, and to keep the German
-      # prices when their source is down. One that can't be read publishes nothing.
+      # The last publish: to refuse a feed that shrank, and to keep a
+      # source's prices when it is down. One that can't be read publishes nothing.
       - uses: actions/checkout@v4
         with:
           ref: feeds
@@ -49,6 +49,11 @@ jobs:
           E-Ladesäulen", Datenlizenz Deutschland Namensnennung 2.0
           (https://www.govdata.de/dl-de/by-2-0), changed (filtered, VAT added);
           sources named in each file under CC BY 4.0 where marked.
+          France: QualiCharge (transport.data.gouv.fr), Licence Ouverte 2.0.
+          Ireland: Transport Infrastructure Ireland (TII), Data Exchange Platform;
+          Lithuania: Via Lietuva; Finland: Fintraffic / digitraffic.fi; all three
+          CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), changed
+          (filtered, VAT added). Bulgaria: Fines Charging's own public list.
           MD
           git init -q -b feeds
           git add -A

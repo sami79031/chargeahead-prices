@@ -35,6 +35,27 @@ class TariffTest(unittest.TestCase):
         t["elements"][0]["price_components"][0]["tax_included"] = True
         self.assertEqual(feeds.tariff_rate(t)[0], 0.496)
 
+    def test_a_session_fee_from_the_first_half_kwh_is_a_session_fee(self):
+        def fee(price=1.0, **restrictions):
+            return feeds.tariff_rate({"type": None, "elements": [
+                {"price_components": [{"type": "FLAT", "price": price, "vat": 20}], "restrictions": restrictions},
+                {"price_components": [{"type": "ENERGY", "price": 0.3, "vat": 20}]}]})[3]
+        self.assertEqual(fee(min_kwh=0.5), 1.2)
+        self.assertEqual(fee(min_kwh=1, min_duration=300), 1.2)
+        self.assertIsNone(fee(min_duration=3600))
+        self.assertIsNone(fee(min_kwh=20))
+        self.assertIsNone(fee(reservation="RESERVATION"))
+        self.assertIsNone(fee(price=0.0001))
+
+    def test_what_follows_a_price_that_always_applies_never_does(self):
+        def energy(price, **restrictions):
+            return {"price_components": [{"type": "ENERGY", "price": price, "vat": 20}], "restrictions": restrictions}
+        t = {"type": None, "elements": [energy(0.5), energy(0.1, start_time="02:00"), energy(0.9)]}
+        self.assertEqual(feeds.tariff_rate(t)[:2], (0.6, 0.6))
+        # Before it, a price for some hours does.
+        t = {"type": None, "elements": [energy(0.25, start_time="22:00", end_time="06:00"), energy(0.5), energy(0.9)]}
+        self.assertEqual(feeds.tariff_rate(t)[:2], (0.3, 0.6))
+
     def test_unknown_vat_gives_no_price(self):
         t = {"type": None, "elements": [{"price_components": [{"type": "ENERGY", "price": 0.36, "vat": None}]}]}
         self.assertIsNone(feeds.tariff_rate(t))
@@ -200,6 +221,10 @@ class KeptTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        # The other countries have tests of their own; here none is asked for.
+        nothing = mock.patch.object(feeds, "OPEN", {})
+        nothing.start()
+        self.addCleanup(nothing.stop)
         feeds.write_cells([self.NL, self.BORDER, *self.DE], self.tmp / "last", now=self.DAY,
                           counts={"NL": 2, "DE": 2})
 
@@ -258,6 +283,238 @@ class KeptTest(unittest.TestCase):
         # An index from before `countriesBuiltAt` has one date for all.
         del index["countriesBuiltAt"]
         self.assertEqual(feeds.age(index, 3, self.DAY + three + dt.timedelta(hours=1)), {})
+
+
+class TwoPricesTest(unittest.TestCase):
+    def test_two_prices_for_one_kind_of_plug_are_one_range(self):
+        def tariff(id, price, *more):
+            return {"id": id, "currency": "EUR", "last_updated": "2026-12-20", "elements": [
+                {"price_components": [{"type": "ENERGY", "price": price, "vat": 0}, *more]}]}
+        tariffs = {t["id"]: t for t in (tariff("slow", 0.35), tariff("fast", 0.47, {"type": "FLAT", "price": 1, "vat": 0}),
+                                        tariff("ac", 0.25))}
+        site = {"coordinates": {"latitude": 54.9, "longitude": 23.9}, "evses": [{"connectors": [
+            {"power_type": "DC", "tariff_ids": ["slow"]}, {"power_type": "DC", "tariff_ids": ["fast"]},
+            {"power_type": "AC", "tariff_ids": ["ac"]}]}]}
+        self.assertEqual(feeds.sites_of([site], tariffs, lambda _: "X")[0][3], [
+            [0, None, None, 0.25, 0.25, None, None], [1, None, None, 0.35, 0.47, None, 1]])
+
+
+class DeadlineTest(unittest.TestCase):
+    def test_a_server_that_trickles_is_given_up(self):
+        clock = iter(range(0, 10_000, 50))
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read1.return_value = b"x"
+        with mock.patch("urllib.request.urlopen", return_value=answer), \
+                mock.patch.object(feeds.time, "monotonic", lambda: next(clock)), \
+                self.assertRaisesRegex(TimeoutError, "not read within 240 s"):
+            feeds.get("https://x", tries=1, within=240)
+
+
+class OpenFeedsTest(unittest.TestCase):
+    """The five sources read without a key, each from what its server sends."""
+
+    NOW = "2026-12-29T03:17"
+    TODAY = NOW[:10]
+
+    def served(self, pages):
+        """Answers `ask` by the end of the address; anything else fails."""
+        def ask(url, headers=None):
+            self.asked.append((url, headers))
+            for end, body in pages.items():
+                if end in url:
+                    return body.encode() if isinstance(body, str) else json.dumps(body).encode()
+            raise AssertionError(url)
+        self.asked = []
+        patch = mock.patch.object(feeds, "ask", ask)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    @staticmethod
+    def tariff(id="t", price=0.4, vat=21, party="XXX", restrictions=None, **more):
+        return {"id": id, "party_id": party, "currency": "EUR", "last_updated": "2026-12-20T10:00:00Z",
+                "elements": [{"price_components": [{"type": "ENERGY", "price": price, "vat": vat}],
+                              "restrictions": restrictions}], **more}
+
+    def rate(self, tariff, country="LT"):
+        t = feeds.readable(tariff, country, self.NOW)
+        rate = t and feeds.tariff_rate(t)
+        return rate and rate[:2]
+
+    def test_prices_written_as_text_and_tax_included(self):
+        self.assertEqual(self.rate(self.tariff(price="0.2479", vat="21.0000")), (0.3, 0.3))
+        self.assertEqual(self.rate(self.tariff(price="0.40", vat="21.0000", tax_included="NO")), (0.484, 0.484))
+        self.assertEqual(self.rate(self.tariff(price="0.40", vat=None, tax_included="YES")), (0.4, 0.4))
+        self.assertEqual(self.rate(self.tariff(price="0.40", vat="21.0000", tax_included="YES")), (0.4, 0.4))
+
+    def test_vat_not_given_or_zero_is_no_price(self):
+        for vat in (None, 0, "0.0000"):
+            self.assertIsNone(self.rate(self.tariff(vat=vat)))
+            self.assertIsNone(self.rate(self.tariff(vat=vat, tax_included="N/A")))
+
+    def test_an_operator_whose_page_proves_its_prices_are_without_vat(self):
+        # What a driver pays by contactless card, on ESB's own page.
+        self.assertEqual(self.rate(self.tariff(price=0.66, vat=None, party="ESB"), "IE"), (0.7194, 0.7194))
+        self.assertEqual(self.rate(self.tariff(price=0.78, vat=None, party="ESB"), "IE"), (0.8502, 0.8502))
+        self.assertEqual(self.rate(self.tariff(price="0.3700", vat=None, party="ELD")), (0.4477, 0.4477))
+        # The same letters elsewhere are another company.
+        self.assertIsNone(self.rate(self.tariff(vat=None, party="ESB"), "LT"))
+
+    def test_only_what_is_in_force_today(self):
+        self.assertIsNone(self.rate(self.tariff(end_date_time="2026-12-01T00:00:00Z")))
+        self.assertIsNone(self.rate(self.tariff(start_date_time="2027-01-01T00:00:00Z")))
+        self.assertIsNotNone(self.rate(self.tariff(start_date_time="2026-12-01T00:00:00Z", end_date_time=None)))
+        self.assertIsNone(self.rate(self.tariff(restrictions={"start_date": "2026-12-01", "end_date": "2026-12-29"})))
+        self.assertIsNotNone(self.rate(self.tariff(restrictions={"start_date": "2026-12-29", "end_date": "2026-12-30"})))
+
+    def test_a_time_later_today_is_not_yet(self):
+        self.assertIsNone(self.rate(self.tariff(start_date_time="2026-12-29T23:00:00Z")))
+        self.assertIsNotNone(self.rate(self.tariff(start_date_time="2026-12-29 03:00:00+00:00")))
+        self.assertIsNotNone(self.rate(self.tariff(end_date_time="2026-12-29T23:00:00Z")))
+
+    def test_power_limits_written_as_text(self):
+        t = feeds.readable(self.tariff(restrictions={"min_power": "50.0000", "max_power": None}), "LT", self.NOW)
+        self.assertEqual(feeds.tariff_rate(t)[4:], (50.0, None))
+
+    def test_a_tariff_that_cant_be_read_is_left_out_alone(self):
+        self.assertIsNone(self.rate(self.tariff(price="n/a")))
+
+    def test_a_price_for_an_app_or_contract_is_left_out(self):
+        self.assertIsNone(self.rate(self.tariff(type="REGULAR")))
+        self.assertIsNotNone(self.rate(self.tariff(type="AD_HOC_PAYMENT")))
+
+    def test_fines(self):
+        def station(lo, hi, lon=23.3, lat=42.7, currency="EUR", **more):
+            return {"geometry": {"coordinates": [lon, lat]}, "properties": {
+                "price_range": {"min": lo, "max": hi, "currency": currency, "unit": "kWh"}, **more}}
+        self.served({"finescharging": {"features": [
+            station(0.45, 0.45, restricted=False), station(0.38, 0.45, lon=27.9, lat=43.2),
+            station(0.45, 0.45, restricted=True), station(0.45, 0.45, lon=42.7, lat=23.3),
+            station(0, 0), station(0.9, 0.9, currency="BGN"),
+            {"geometry": {"coordinates": [23, 42]}, "properties": {"price_range": None}}]}})
+        self.assertEqual(feeds.fines(self.NOW), [
+            (42.7, 23.3, "Fines Charging", [[None, None, None, 0.45, 0.45, None, None]], "Fines Charging", self.TODAY, "EUR"),
+            (43.2, 27.9, "Fines Charging", [[None, None, None, 0.38, 0.45, None, None]], "Fines Charging", self.TODAY, "EUR")])
+
+    def csv(self, rows):
+        out = io.StringIO()
+        writer = feeds.csv.DictWriter(out, rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+        return out.getvalue()
+
+    def test_france_takes_each_tariffs_last_version_and_paying_at_the_charger_first(self):
+        def row(start, price, points, type="AD_HOC_PAYMENT", end="", id="t"):
+            return {"start": f"{start} 00:20:00+00:00", "end": end, "id_pdc_itinerance": json.dumps(points),
+                    "raw": json.dumps(self.tariff(id, price=price, vat=20, type=type))}
+
+        def point(id, station="S1", paid="True", **plugs):
+            return {"id_pdc_itinerance": id, "id_station_itinerance": station, "nom_enseigne": "", "nom_operateur": "Izi",
+                    "paiement_acte": paid,
+                    "coordonneesXY": "[2.35, 48.85]",
+                    **{f"prise_type_{k}": str(plugs.get(k, False)) for k in ("ef", "2", "combo_ccs", "chademo")}}
+        self.served({
+            "tarifs": self.csv([
+                row("2026-12-28", 0.5, ["A", "B", "F"]), row("2026-12-27", 0.3, ["A"]),      # an older version
+                row("2026-12-29", 0.2, ["A"], type=None, id="any"),                      # doesn't say for whom
+                row("2026-12-20", 0.25, ["C"], type=None, id="any2"),
+                row("2026-12-29", 0.9, ["B"], type="REGULAR", id="app"),
+                row("2026-12-27", 0.9, ["B"], end="2026-12-28", id="ended"),
+                row("2026-12-30", 0.9, ["B"]),                                          # tomorrow's
+                row("2026-10-01", 0.35, ["E"], id="eco"), row("2026-10-01", 0.45, ["E"], id="boost")]),
+            "statique": self.csv([
+                point("A", combo_ccs=True), point("B", combo_ccs=True, **{"2": True}),
+                point("C", station="S2", **{"2": True}), point("D", station="S3"),
+                point("E", station="S4", combo_ccs=True), point("F", station="S5", paid="False", combo_ccs=True)])})
+        sites = feeds.qualicharge(self.NOW)
+        self.assertEqual([s[3] for s in sites], [
+            [[0, None, None, 0.6, 0.6, None, None], [1, None, None, 0.6, 0.6, None, None]],
+            [[0, None, None, 0.3, 0.3, None, None]],
+            [[1, None, None, 0.42, 0.54, None, None]]])   # several that may apply: a range
+        self.assertEqual({(s[2], s[4]) for s in sites}, {("Izi", "QualiCharge (Licence Ouverte 2.0)")})
+
+    def test_ireland(self):
+        location = {"coordinates": {"latitude": "53.35", "longitude": "-6.26"}, "operator": {"name": "ESB ecars"},
+                    "evses": [{"uid": "e", "connectors": [{"power_type": "DC", "tariff_ids": ["t"]}]}]}
+        self.served({"static": {"cpo": [{"locations": [location]}, {"locations": None}]},
+                     "tariffs": {"cpo": [{"tariffs": [self.tariff(price=0.78, vat=None, party="ESB")]}]}})
+        self.assertEqual(feeds.ireland(self.NOW), [
+            (53.35, -6.26, "ESB ecars", [[1, None, None, 0.8502, 0.8502, None, None]],
+             "Transport Infrastructure Ireland (CC BY 4.0)", "2026-12-20", "EUR")])
+
+    def test_lithuania_is_read_to_its_last_page(self):
+        a, b, c = ({"party_id": "X", "id": x} for x in "abc")
+        for pages in ({"offset=0&": [a, b], "offset=2&": [c], "offset=3&": []},
+                      {"offset": [a, b, c]}):   # a server that ignores the offset
+            self.served({k: {"data": v} for k, v in pages.items()})
+            with mock.patch.object(feeds, "ocpi_sites", side_effect=lambda cc, locs, tariffs, now: (locs, tariffs)):
+                self.assertEqual(feeds.lithuania(self.NOW), ([a, b, c], [a, b, c]))
+
+    def test_finland_writes_ocpi_its_own_way(self):
+        self.served({
+            "locations/all": {"features": [{
+                "geometry": {"coordinates": [24.94, 60.17]},
+                "properties": {"operator": {"partyId": "ABC", "details": {"name": "K-Lataus"}},
+                               "evses": [{"id": "e", "connectors": [{"powerType": "DC", "tariffIds": ["t"]},
+                                                                    {"powerType": "DC", "tariffIds": None}]}]}}]},
+            "tariffs/all": {"tariffs": [{
+                "id": "t", "partyId": "ABC", "currency": "EUR", "type": "AD_HOC_PAYMENT", "taxIncluded": "NO",
+                "lastUpdated": "2026-12-20T10:00:00Z", "elements": [
+                    {"priceComponents": [{"type": "ENERGY", "price": 0.2, "vat": 25.5}], "restrictions": {"minPower": 50}},
+                    {"priceComponents": [{"type": "TIME", "price": 9, "vat": 25.5}], "restrictions": {"minDuration": 3600}}]}]}})
+        self.assertEqual(feeds.finland(self.NOW), [
+            (60.17, 24.94, "K-Lataus", [[1, 50.0, None, 0.251, 0.251, None, None]],
+             "Fintraffic / digitraffic.fi (CC BY 4.0)", "2026-12-20", "EUR")])
+        self.assertEqual(self.asked[0][1]["Digitraffic-User"], "chargeahead-prices")
+
+
+class OneSourceNeverStopsTheOthersTest(unittest.TestCase):
+    DAY = dt.datetime(2026, 12, 28, 3, 17, tzinfo=dt.timezone.utc)
+    NL = (52.36, 4.90, "EFL", [[1, 50.0, 300.0, 0.69, 0.69, None, None]], "NDW", "2026-11-01", "EUR")
+
+    def site(self, cc, i=0):
+        lat, lon = {"BG": (42.7, 23.3), "IE": (53.3, -6.3)}[cc]
+        return (round(lat + i / 100, 5), lon, "X", [[None, None, None, 0.45, 0.45, None, None]],
+                feeds.CREDITS[cc], "2026-12-28", "EUR")
+
+    def build(self, out, bg, ie, last=None):
+        def answer(got):
+            return mock.Mock(side_effect=got) if isinstance(got, Exception) else mock.Mock(return_value=got)
+        said = io.StringIO()
+        with mock.patch.object(feeds, "OPEN", {"BG": answer(bg), "IE": answer(ie)}), \
+                mock.patch.object(feeds, "ndw", return_value=[self.NL]), \
+                mock.patch.object(feeds, "ocpdb", return_value=[]), \
+                contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+            code = feeds.main(["build", str(self.tmp / out),
+                               *(["--previous", str(self.tmp / last / "ocpi" / "index.json")] if last else [])])
+            index = json.loads((self.tmp / out / "ocpi" / "index.json").read_text())
+            old = feeds.main(["age", str(self.tmp / out / "ocpi" / "index.json"), "--days", "3"])
+        self.assertEqual(code, 0)
+        return index, said.getvalue(), old
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def test_one_that_fails_keeps_its_last_good_prices(self):
+        four = [self.site("BG", i) for i in range(4)]
+        first, _, old = self.build("one", four, [self.site("IE")])
+        self.assertEqual((first["countries"], old), ({"NL": 1, "DE": 0, "BG": 4, "IE": 1}, 0))
+        # An error of any kind, or under half of its sites.
+        for i, bad in enumerate((OSError("down"), KeyError("features"), four[:1], [])):
+            index, said, _ = self.build(f"next{i}", bad, [self.site("IE")], last="one")
+            self.assertEqual(index["countries"], {"NL": 1, "DE": 0, "BG": 4, "IE": 1})
+            self.assertEqual(index["countriesBuiltAt"]["BG"], first["importedAt"])
+            self.assertIn("::warning::BG: ", said)
+            self.assertNotIn("::warning::IE", said)
+            self.assertCountEqual(feeds.last_sites(self.tmp / f"next{i}" / "ocpi", "BG"), four)
+
+    def test_one_never_read_has_no_prices_and_the_run_says_so(self):
+        index, said, old = self.build("one", OSError("down"), [self.site("IE")])
+        self.assertEqual(index["countries"], {"NL": 1, "DE": 0, "IE": 1})
+        self.assertIn("::warning::BG: OSError: down. It has no prices", said)
+        self.assertIn("::error::BG: its source has not been read", said)
+        self.assertEqual(old, 1)
 
 
 class CellsTest(unittest.TestCase):

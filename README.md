@@ -8,19 +8,19 @@ charging stops.
 | File | Country | Currency | What the numbers are |
 |---|---|---|---|
 | [`tr.json`](tr.json) | Türkiye | TRY | List price (one AC and one DC price per operator by law) |
-| [`bg.json`](bg.json) | Bulgaria | EUR | App price without a subscription, as the operator publishes it; a card terminal may charge another price |
+| [`bg.json`](bg.json) | Bulgaria | EUR | As the operator publishes it: its app price without a subscription (a card terminal may charge another price), or, for OMV eMotion, the price at the card terminal |
 
 Not priced on purpose, because a number for the whole network would be a
 guess. Bulgaria:
 
-- **OMV eMotion** prices per station: its own list (checked 2026-11-30)
-  has 0.35 or 0.37 € at 50 kW and 0.39 or 0.41 € from 120 kW.
 - **Electrocharge** publishes 0.35 € AC and 0.39 € DC, but says on the same
   site that prices can vary by time of day and that there may be a minimum
   charge (checked 2026-11-30). No station of it was in the data either.
-- **Fines Charging, Tesla, Lidl, Kaufland, EVN2GO, Wink, Kia Hypercharge,
-  Electrip** publish no pay-at-the-charger price on a page of their own
-  (checked 2026-11-29).
+- **Tesla, Lidl, Kaufland, EVN2GO, Wink, Kia Hypercharge, Electrip** publish
+  no pay-at-the-charger price on a page of their own (checked 2026-11-29).
+
+**Fines Charging** prices per station, so it has no row either: its prices come
+station by station from its public list ("Open-data sources", below).
 
 Prices are list prices: operators may charge less at some places or times,
 and app or membership prices can differ. Every morning a script reads each
@@ -33,9 +33,10 @@ the start of charging.
 
 ## Open-data sources
 
-Prices for the Netherlands and Germany are pay-at-the-charger (ad hoc)
-prices from open data, imported daily by `feeds.py` into per-area files on
-the [`feeds`](../../tree/feeds) branch.
+Prices for the Netherlands, Germany, France, Ireland, Lithuania and Finland,
+and those of Fines Charging in Bulgaria, are pay-at-the-charger (ad hoc)
+prices, station by station, imported daily by `feeds.py` into per-area files
+on the [`feeds`](../../tree/feeds) branch.
 
 | Country | Source | Licence |
 |---|---|---|
@@ -43,10 +44,19 @@ the [`feeds`](../../tree/feeds) branch.
 | Germany | [MobiData BW](https://www.mobidata-bw.de/), "Gebündelte Daten E-Ladesäulen" ([OCPDB](https://api.mobidata-bw.de/ocpdb/)) | [Datenlizenz Deutschland – Namensnennung – 2.0](https://www.govdata.de/dl-de/by-2-0) |
 | Germany, within MobiData BW | Eco-Movement, EnBW AG | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Germany, within MobiData BW | chargecloud, Wirelane, Smatrics, Inergia | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| France | [QualiCharge](https://transport.data.gouv.fr/datasets/6818bce2d9af175f6e01a1b2), the national register of charging points, on transport.data.gouv.fr | [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) |
+| Ireland | [Transport Infrastructure Ireland, Data Exchange Platform](https://www.zevi.ie/data-exchange-platform-dxp-api-service) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Lithuania | [Via Lietuva](https://ev.vialietuva.lt/en/data-provision) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Finland | [Fintraffic / digitraffic.fi](https://www.digitraffic.fi/en/) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Bulgaria | [Fines Charging](https://finescharging.com/public-api), the operator's own list | None named: published by the operator "for public integrations" |
 
 Changes made to the data: only prices for paying at the charger are kept;
 VAT is added where the source gives it separately, and prices whose VAT is
-not given are left out; blocking fees and parking are left out; sites are
+not given are left out, except ESB ecars (Ireland) and Eldrive (Lithuania):
+their own pages have the same prices with VAT, so theirs are without, and it
+is added; where a site has several prices for one kind of plug they are given
+as a range; French points the register says can't be paid per charge are left
+out; blocking fees and parking are left out; sites are
 matched to ChargeAhead's stations by position and operator. Each price in
 the app names its source.
 
@@ -80,7 +90,9 @@ most. When it still can't read it, the last good
 German prices stay, with the date they were imported, beside the day's Dutch
 ones, and the run warns. Once they are more than 3 days old every run fails,
 though it publishes, until the source answers again. The backend shows none
-older than 30 days.
+older than 30 days. The five other sources (France, Ireland, Lithuania, Finland and
+Fines Charging) go the same way: one that can't be read, or suddenly has under half
+its sites, keeps its last good prices, and never stops the others.
 
 To undo a bad list, make an older release live, with a Google login that may
 write to the bucket: `python3 release.py show chargeahead-places-prices/price-tables`,

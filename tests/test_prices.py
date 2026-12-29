@@ -269,7 +269,12 @@ class PublishedBulgariaTest(unittest.TestCase):
         if not file.exists():
             return   # withdrawn
         table = json.loads(file.read_text())
-        proven = set()
+        proven = {
+            # 2026-12-29, its tariff page, eMotion Start: "Без регистрация,
+            # договор или месечна такса" and "Плащайте директно с Вашата
+            # банкова карта на платежния терминал."
+            "OMV eMotion",
+        }
         self.assertEqual({r["name"] for r in table["operators"] if r["kind"] != "registered"} - proven, set())
 
 
