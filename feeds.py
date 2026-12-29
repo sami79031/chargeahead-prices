@@ -3,6 +3,8 @@
 backend to match to its stations.
 
     python3 feeds.py build OUT_DIR [--only nl|de] [--from-files NDW_DIR]
+                           [--previous LAST_DIR/ocpi/index.json]
+    python3 feeds.py age OUT_DIR/ocpi/index.json --days 3
 
 Sources (checked 2026-11-21):
 
@@ -29,15 +31,24 @@ are null when nothing is charged for them. Only prices for paying at the
 charger count: OCPI tariffs typed AD_HOC_PAYMENT, or untyped (OCPI: for
 every payment). Blocking fees (time charged only after a duration) and
 parking are left out. Standard library only.
+
+When the German source can't be read, the German sites of the last publish
+(beside `--previous`) are published again beside today's Dutch ones, with the
+date they were imported: `importedAt` is the date the app shows ("as of"), so an
+area with both has the older one. `index.json` says when each country was
+imported (`countriesBuiltAt`), and `age` fails when one is too old. The backend
+shows no price from an area older than 30 days.
 """
 
 import argparse
 import datetime as dt
 import gzip
+import http.client
 import json
 import math
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -60,10 +71,62 @@ def get(url, tries=4):
             time.sleep(5 * (attempt + 1))
 
 
-def ocpdb_all(path):
+class SourceDown(Exception):
+    """The German source didn't answer, however patiently it was asked."""
+
+
+class Ocpdb:
+    """Asks OCPDB one page at a time, slowly.
+
+    Its rule, as its 429 says it (2026-12-28): "Requests with offset or limit
+    >= 500 are limited per client, both in parallelism and per minute. Please
+    fetch pages sequentially and retry later." The numbers aren't published.
+    Measured that evening, asking once every 20 s: 9 of 16 requests were
+    refused, at once, and a page got through after 0 to 4 refusals. Waiting 5
+    minutes was refused as often. So a refusal is asked again after a short
+    wait, as long as our patience lasts. After a timeout or an error the wait is
+    longer: it may still be busy with the page we gave up on.
+    """
+
+    PAUSE = 5
+    REFUSED = 15
+    FAILED = 60
+    PATIENCE = 45 * 60          # for the whole import
+
+    def __init__(self, fetch=None, sleep=time.sleep, clock=time.monotonic):
+        self._fetch = fetch or (lambda url: get(url, tries=1))
+        self._sleep, self._clock = sleep, clock
+        self._until = clock() + self.PATIENCE
+
+    def page(self, path):
+        while True:
+            if self._clock() >= self._until:
+                raise SourceDown(f"{path}: not read within {self.PATIENCE // 60} minutes")
+            try:
+                page = json.loads(self._fetch(OCPDB + path))
+                if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+                    raise ValueError("an answer without a list")
+                self._sleep(self.PAUSE)
+                return page
+            except (OSError, http.client.HTTPException, ValueError) as error:
+                # A request that is wrong stays wrong: only a refusal for
+                # now (429), a timeout (408) or a server error is asked again.
+                status = getattr(error, "code", None)
+                if status and 400 <= status < 500 and status not in (408, 429):
+                    raise SourceDown(f"{path}: {error}") from error
+                said = str(error) or type(error).__name__
+                wait = self.REFUSED if status == 429 else self.FAILED
+                if self._clock() + wait > self._until:
+                    raise SourceDown(f"{path}: {said}") from error
+                print(f"DE: {said}, asking again in {wait} s", file=sys.stderr)
+                self._sleep(wait)
+
+
+def ocpdb_all(source, path):
     items, offset = [], 0
     while True:
-        page = json.loads(get(f"{OCPDB}{path}{'&' if '?' in path else '?'}limit=1000&offset={offset}"))
+        # Sorted, so that no site is missed or read twice between pages.
+        page = source.page(f"{path}{'&' if '?' in path else '?'}sorted_by=id&limit=1000&offset={offset}")
         items += page.get("items", [])
         nxt = page.get("next_offset")
         if not nxt or nxt <= offset or not page.get("items"):
@@ -230,8 +293,9 @@ def ndw(from_dir=None):
     return sites_of(locations, tariffs, lambda loc: "NDW", box=BOXES["NL"])
 
 
-def ocpdb():
-    sources = {s["uid"]: s for s in json.loads(get(OCPDB + "v1/sources?limit=1000")).get("items", [])}
+def ocpdb(source=None):
+    source = source or Ocpdb()
+    sources = {s["uid"]: s for s in source.page("v1/sources?limit=1000").get("items", [])}
 
     def label(uid):
         s = sources.get(uid)
@@ -244,9 +308,9 @@ def ocpdb():
 
     # OCPI 3.0: tariffs, and associations saying which EVSEs each applies
     # to and for whom (the 2.2 view's connector tariff_ids don't resolve).
-    tariffs = {t["id"]: t for t in ocpdb_all("ocpi/3.0/tariffs") if "id" in t}
+    tariffs = {t["id"]: t for t in ocpdb_all(source, "ocpi/3.0/tariffs") if "id" in t}
     evse_tariffs = {}
-    for a in ocpdb_all("ocpi/3.0/tariff-associations"):
+    for a in ocpdb_all(source, "ocpi/3.0/tariff-associations"):
         t = tariffs.get(a.get("tariff_id"))
         if not t or a.get("audience") not in (None, "AD_HOC_PAYMENT"):
             continue
@@ -261,7 +325,7 @@ def ocpdb():
         if label(uid) is None:
             print(f"DE: {uid} has no licence, left out", file=sys.stderr)
             continue
-        found = ocpdb_all(f"ocpi/2.2/locations?source_uid={uid}")
+        found = ocpdb_all(source, f"ocpi/2.2/locations?source_uid={uid}")
         print(f"DE: {uid} {len(found)} locations", file=sys.stderr)
         locations += found
     return sites_of(locations, tariffs, lambda loc: label(loc.get("source")),
@@ -283,8 +347,40 @@ def shrunk(counts, previous, floor=1000, keep=0.5):
                   if isinstance(n, int) and n >= floor and counts.get(cc, 0) < n * keep)
 
 
-def write_cells(sites, out_dir, now=None, counts=None):
+def country_of(site):
+    return "NL" if site[4] == "NDW" else "DE"
+
+
+def stamp(at):
+    return at.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def imported_at(index, country):
+    """When [country] in a published index was imported."""
+    at = (index.get("countriesBuiltAt") or {}).get(country) or index["importedAt"]
+    return dt.datetime.fromisoformat(at.replace("Z", "+00:00"))
+
+
+def last_sites(folder, country):
+    """The sites of [country] in the published files in [folder], as
+    `sites_of` gave them. A file that is missing or broken raises."""
+    folder = Path(folder)
+    sites = []
+    for key in json.loads((folder / "index.json").read_text())["cells"]:
+        cell = json.loads((folder / f"{key}.json").read_text())
+        for lat, lon, op, rate_set, src, checked, cur in cell["sites"]:
+            site = (lat, lon, cell["operators"][op],
+                    [cell["rates"][r] for r in cell["rateSets"][rate_set]],
+                    cell["sources"][src], checked, cur)
+            if country_of(site) == country:
+                sites.append(site)
+    return sites
+
+
+def write_cells(sites, out_dir, now=None, counts=None, kept=None):
+    """[kept] says when a country taken from the last publish was imported."""
     now = now or dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    kept = kept or {}
     out = Path(out_dir) / "ocpi"
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.json"):
@@ -308,17 +404,27 @@ def write_cells(sites, out_dir, now=None, counts=None):
             ids = sorted(index(rates, r) for r in site_rates)
             rows.append([lat, lon, index(operators, op), index(rate_sets, ids),
                          index(sources, src), checked, cur])
-        body = json.dumps({"cell": key, "importedAt": now.isoformat().replace("+00:00", "Z"),
+        # The date the app shows: never newer than any price in the file.
+        imported = min(kept.get(country_of(s), now) for s in cell_sites)
+        body = json.dumps({"cell": key, "importedAt": stamp(imported),
                            "sources": sources, "operators": operators, "rates": rates,
                            "rateSets": rate_sets, "sites": rows},
                           ensure_ascii=False, separators=(",", ":"))
         (out / f"{key}.json").write_text(body)
         sizes[key] = len(body)
     (out / "index.json").write_text(json.dumps({
-        "importedAt": now.isoformat().replace("+00:00", "Z"),
+        "importedAt": stamp(now),
         "cellDegrees": CELL, "sites": len(sites), "countries": counts or {},
+        "countriesBuiltAt": {cc: stamp(kept.get(cc, now)) for cc in counts or {}},
         "cells": sorted(sizes)}, separators=(",", ":")))
     return sizes
+
+
+def age(index, days, now=None):
+    """The countries in [index] imported more than [days] days ago."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    return {cc: at for cc in index.get("countries") or {}
+            if now - (at := imported_at(index, cc)) > dt.timedelta(days=days)}
 
 
 def main(argv=None):
@@ -328,27 +434,43 @@ def main(argv=None):
     b.add_argument("out")
     b.add_argument("--only", choices=["nl", "de"])
     b.add_argument("--from-files", help="read the NDW files from this folder instead")
-    b.add_argument("--previous", help="the last published index.json: refuse to publish a country that shrank by half")
+    b.add_argument("--previous", help="the last published index.json, its files beside it: refuse to publish a "
+                                      "country that shrank by half, and keep Germany's when its source is down")
+    a = sub.add_parser("age", help="fail when a country's prices are old")
+    a.add_argument("index")
+    a.add_argument("--days", type=int, required=True)
     args = p.parse_args(argv)
-    sites, counts = [], {}
+    if args.cmd == "age":
+        old = age(json.loads(Path(args.index).read_text()), args.days)
+        for cc, at in old.items():
+            print(f"::error::{cc}: its source has not been read since {stamp(at)}, the last good prices are shown")
+        return 1 if old else 0
+    # One that is missing or unreadable raises: never published unchecked.
+    previous = json.loads(Path(args.previous).read_text()) if args.previous else None
+    sites, counts, kept = [], {}, {}
     if args.only in (None, "nl"):
         nl = ndw(args.from_files)
         print(f"NL: {len(nl)} priced sites", file=sys.stderr)
         sites += nl
         counts["NL"] = len(nl)
     if args.only in (None, "de"):
-        de = ocpdb()
+        try:
+            de = ocpdb()
+        except SourceDown as down:
+            de = last_sites(Path(args.previous).parent, "DE") if previous else []
+            if not de:
+                raise
+            kept["DE"] = imported_at(previous, "DE")
+            print(f"::warning::DE: {down}. Its last good prices, of {stamp(kept['DE'])}, are kept")
         print(f"DE: {len(de)} priced sites", file=sys.stderr)
         sites += de
         counts["DE"] = len(de)
-    if args.previous:
-        # One that is missing or unreadable raises: never published unchecked.
-        previous = json.loads(Path(args.previous).read_text())
+    if previous:
         if bad := shrunk(counts, previous):
             print(f"refusing to publish: {', '.join(bad)} fell below half of the last import "
                   f"({previous.get('countries')} -> {counts}); yesterday's files stay", file=sys.stderr)
             return 1
-    sizes = write_cells(sites, args.out, counts=counts)
+    sizes = write_cells(sites, args.out, counts=counts, kept=kept)
     big = max(sizes.values(), default=0)
     print(f"{len(sites)} sites in {len(sizes)} cells, largest {big // 1024} KiB", file=sys.stderr)
     return 0

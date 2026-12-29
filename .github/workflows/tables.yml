@@ -42,14 +42,51 @@ jobs:
       - run: python3 -m pip install -q -r requirements.txt
       - run: python3 prices.py validate
       - uses: google-github-actions/auth@v3
+        timeout-minutes: 4
+        continue-on-error: true  # `sync` below publishes again
         with:
           project_id: chargeahead-512412
           workload_identity_provider: projects/946814460494/locations/global/workloadIdentityPools/github/providers/github-actions
           service_account: places-prices-publisher@chargeahead-512412.iam.gserviceaccount.com
       - name: Publish to the bucket
+        timeout-minutes: 4
+        continue-on-error: true  # `sync` below publishes again
         env:
           FIRST: ${{ inputs.first && '--first' || '' }}
         run: |
           mkdir tables
           cp [a-z][a-z].json tables/
           python3 release.py publish chargeahead-places-prices/price-tables tables --keep 7 $FIRST
+
+  # What GitHub has now and the bucket's live release must be the same files:
+  # when they aren't, publishes again, and the run fails when that doesn't help.
+  # On a runner of its own, so what stopped the job above doesn't stop this one.
+  sync:
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install -q -r requirements.txt
+      - run: python3 prices.py validate
+      - name: What GitHub has
+        run: |
+          mkdir tables
+          cp [a-z][a-z].json tables/
+      - name: Log in to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: chargeahead-512412
+          workload_identity_provider: projects/946814460494/locations/global/workloadIdentityPools/github/providers/github-actions
+          service_account: places-prices-publisher@chargeahead-512412.iam.gserviceaccount.com
+      - name: Same in the bucket as on GitHub
+        run: python3 release.py sync chargeahead-places-prices/price-tables tables --keep 7

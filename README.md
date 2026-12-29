@@ -70,6 +70,18 @@ The very first release of each needs the workflow's `first` ticked. The
 Actions log in without a stored key: Google Cloud accepts only the `main`
 branch.
 
+After every publish the run compares the bucket with GitHub, file by file
+(`release.py sync`). When they differ it publishes again, and the run fails
+when they still do.
+
+The German source limits how much it may be read, and refuses many requests at
+busy hours. The import asks one page at a time and keeps asking, for 45 minutes at
+most. When it still can't read it, the last good
+German prices stay, with the date they were imported, beside the day's Dutch
+ones, and the run warns. Once they are more than 3 days old every run fails,
+though it publishes, until the source answers again. The backend shows none
+older than 30 days.
+
 To undo a bad list, make an older release live, with a Google login that may
 write to the bucket: `python3 release.py show chargeahead-places-prices/price-tables`,
 then `python3 release.py restore chargeahead-places-prices/price-tables <id>`.
