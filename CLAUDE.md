@@ -94,11 +94,13 @@ idle fees. Only a **per-kWh price from the operator's own page that holds
 for its whole network** goes in `bg.json`, in EUR (the lev ended 1 Jan
 2026; convert a page still in BGN at 1.95583 and say so in `note`), as
 `kind: registered` unless the operator says it is paid at the charger
-without an account. Operators that publish no such price (Fines Charging, Tesla,
+without an account. Operators that publish no such price (Tesla,
 Lidl, Kaufland, EVN2GO, Wink as of 2026-11-29), or that price per station
-(OMV eMotion) or by time of day (Electrocharge), get **no row**: a missing
-price beats a wrong one. Read the whole page, not its first price: OMV's
-list has four prices. Eldrive's terms allow
+(Fines Charging, whose list `feeds.py` reads instead) or by time of day
+(Electrocharge), get **no row**: a missing price beats a wrong one. Read the
+whole page, not its first price: OMV's tariff page has six, and only the
+eMotion Start ones, by card at the terminal, are what a driver without an
+account pays. Eldrive's terms allow
 other prices per station, and in summer 2025 it used them on two
 motorways: its row's `watch` reads its news page every day and withdraws
 the price while a recent post speaks of prices.
@@ -118,6 +120,24 @@ themselves). For a whole country outside Turkey, leave
 price within about 15 minutes of the merge. A phone that already has it
 shows an app price (`registered`) for up to 24 hours, other kinds as long
 as it keeps the search (30 days).
+
+## Open feeds (`feeds.py`)
+
+- A feed's price counts only when it is for paying at the charger (typed so,
+  or untyped) and its VAT is known. **Never guess a missing VAT**: ESB's feed
+  prices are without it and ePower's look to be with it, in the same feed. An
+  operator goes in `NET_PRICES` only when its own page has the same prices
+  with VAT, to the cent; write the page and both prices beside it. When a
+  country's VAT rate changes, check these.
+- A new source goes in `OPEN` with its credit (`CREDITS`), its box (`BOXES`)
+  and its licence in the README's table and in `feeds.yml`. One that needs a
+  key, or has no licence and no words from its owner that others may use it,
+  isn't added.
+- A source of `OPEN` never stops the others: what fails keeps its last good
+  prices. The Dutch source failing, or a broken German answer, still stops
+  the whole publish.
+- Two prices for one kind of plug at a site are one range: the app shows a
+  single price for it, and the cheaper alone would be wrong.
 
 ## Turkey
 
