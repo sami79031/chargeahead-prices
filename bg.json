@@ -16,7 +16,7 @@
       "source": "https://www.eldrive.eu/bg-bg/pricing",
       "quote": "AC зарядни станции 7-22 kW €0.45 / kWh €0.10 / мин такса за престой след 15 мин гратисен период *Цената включва ДДС. DC зарядни станции 24-500 kW €0.50 / kWh €0.10 / мин такса за престой след 15 мин гратисен период *Цената включва ДДС.",
       "check": "page",
-      "checked": "2026-12-30",
+      "checked": "2026-12-31",
       "changed": null,
       "watch": {
         "url": "https://www.eldrive.eu/bg-bg/news",
@@ -62,7 +62,7 @@
       "source": "https://www.omv.bg/bg/mobilnost-i-zarezhdane/elektricheski-zariadni-stantcii/omv-emotion-tarifi",
       "quote": "Тарифен план Бързи зарядни станции <150 kW Ултрабързи зарядни станции >=150 kW Месечна такса Начин на плащане eMotion Start (нерегистрирани потребители) 0,37 €/kWh 0,41 €/kWh Без такса Платежен терминал",
       "check": "page",
-      "checked": "2026-12-30",
+      "checked": "2026-12-31",
       "changed": null,
       "note": "The eMotion Start tariff: for drivers without an account, by bank card at the terminal, VAT included. By the station's power: under 150 kW, and 150 kW and more. Its stations are DC only. The app costs less (eMotion Flow 0.32 and 0.35 without a subscription, eMotion Boost 0.29 and 0.31 for 3.99 € a month). The page of its 21 stations gave the same price by power for each on 2026-12-29 (one under maintenance and one being renewed had none). Not in the price: 0.07 €/min after 120 minutes of charging."
     }
